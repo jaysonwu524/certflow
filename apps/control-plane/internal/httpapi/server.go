@@ -167,6 +167,7 @@ func (s *Server) Router() http.Handler {
 		api.Delete("/automations/{automationID}", s.deleteAutomation)
 		api.Post("/automations/{automationID}/run", s.runAutomation)
 		api.Get("/workspace", s.workspace)
+		api.Get("/workspace/monitor", s.workspaceMonitor)
 		api.Get("/workspace/activity", s.workspaceActivity)
 		api.Get("/certificates", s.listCertificates)
 		api.Post("/certificates", s.createCertificate)
@@ -2316,4 +2317,14 @@ func (s *Server) workspaceActivity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"data": data})
+}
+
+func (s *Server) workspaceMonitor(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	data, err := s.store.Monitoring(personalScope(r), q.Get("certificateId"), q.Get("incidentId"))
+	if err != nil {
+		writeError(w, 500, "monitor_unavailable", "Monitoring data unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, data)
 }

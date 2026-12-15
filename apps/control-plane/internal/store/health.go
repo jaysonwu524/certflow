@@ -10,7 +10,12 @@ import (
 
 // Emit only the most urgent current threshold after downtime.
 func (s *Store) AlertExpiringCertificates(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `
+	_, err := s.alertExpiringCertificates(ctx)
+	return err
+}
+
+func (s *Store) alertExpiringCertificates(ctx context.Context) (int, error) {
+	result, err := s.pool.Exec(ctx, `
  WITH due AS (
    SELECT v.id,c.owner_user_id,c.id AS cert_id,c.name,v.not_after,
           CASE WHEN v.not_after<=now() THEN 0 WHEN v.not_after<=now()+interval '1 day' THEN 1
@@ -27,7 +32,7 @@ func (s *Store) AlertExpiringCertificates(ctx context.Context) error {
     CASE WHEN days=0 THEN 'expired' ELSE 'expiring' END,
     jsonb_build_object('certificateId',cert_id,'name',name,'days',days,'notAfter',not_after))
  FROM due JOIN sent ON sent.version_id=due.id`)
-	return err
+	return int(result.RowsAffected()), err
 }
 
 // Independent sites use six-hour checks. Existing ALB policies retain their

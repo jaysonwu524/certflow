@@ -1691,33 +1691,26 @@ func (s *Store) QueueDueAutomationTasks(ctx context.Context) (int, error) {
 // their configured renewal window. Due checks outside the window still advance
 // the task clock, preventing a scheduler scan from repeatedly selecting them.
 func (s *Store) queueDueRenewalAutomationTasks(ctx context.Context) (int, error) {
-	queued := 0
-	for {
-		tx, err := s.pool.Begin(ctx)
-		if err != nil {
-			return queued, err
-		}
-
-		var taskID, certificateID, certificateVersionID string
+	return s.scanPolicies(ctx, func(ctx context.Context, tx pgx.Tx, failed []string, taskID *string) (int, error) {
+		var certificateID, certificateVersionID string
 		var interval int
-		err = tx.QueryRow(ctx, `
+		err := tx.QueryRow(ctx, `
 			SELECT a.id, a.certificate_id, c.current_certificate_version_id::text, a.interval_minutes
 			FROM automation_tasks a
 			JOIN certificates c ON c.id = a.certificate_id
 			JOIN certificate_versions v ON v.id = c.current_certificate_version_id
 			WHERE a.enabled AND a.deleted_at IS NULL AND a.action_type = 'renew_certificate' AND a.next_run_at <= now()
 			  AND c.deleted_at IS NULL AND c.status NOT IN ('disabled','revoked') AND v.revoked_at IS NULL
-			ORDER BY a.next_run_at
+			AND a.id <> ALL($1::uuid[])
+ ORDER BY a.next_run_at,a.id
 			FOR UPDATE OF a, c SKIP LOCKED
 			LIMIT 1
-		`).Scan(&taskID, &certificateID, &certificateVersionID, &interval)
+		`, failed).Scan(taskID, &certificateID, &certificateVersionID, &interval)
 		if err == pgx.ErrNoRows {
-			_ = tx.Rollback(ctx)
-			break
+			return 0, nil
 		}
 		if err != nil {
-			_ = tx.Rollback(ctx)
-			return queued, err
+			return 0, err
 		}
 
 		var inRenewalWindow, jobActive bool
@@ -1731,8 +1724,7 @@ func (s *Store) queueDueRenewalAutomationTasks(ctx context.Context) (int, error)
 			FROM certificates c JOIN certificate_versions v ON v.id = c.current_certificate_version_id
 			WHERE c.id = $1
 		`, certificateID).Scan(&inRenewalWindow, &jobActive); err != nil {
-			_ = tx.Rollback(ctx)
-			return queued, err
+			return 0, err
 		}
 		if !inRenewalWindow || jobActive {
 			if _, err := tx.Exec(ctx, `
@@ -1742,46 +1734,37 @@ func (s *Store) queueDueRenewalAutomationTasks(ctx context.Context) (int, error)
 					last_error_code = CASE WHEN $2 THEN 'automation_run_in_progress' ELSE NULL END,
 					last_run_at = now(), next_run_at = now() + ($3 * interval '1 minute'), updated_at = now()
 				WHERE id = $1
-			`, taskID, jobActive, interval); err != nil {
-				_ = tx.Rollback(ctx)
-				return queued, err
+			`, *taskID, jobActive, interval); err != nil {
+				return 0, err
 			}
-			if err := tx.Commit(ctx); err != nil {
-				return queued, err
-			}
-			continue
+
+			return 0, nil
 		}
 
 		runID := id.New()
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO automation_runs (id, automation_task_id, certificate_id, certificate_version_id, trigger_type, status, total_jobs)
 			VALUES ($1, $2::uuid, $3::uuid, $4::uuid, 'scheduler', 'queued', 1)
-		`, runID, taskID, certificateID, certificateVersionID); err != nil {
-			_ = tx.Rollback(ctx)
-			return queued, err
+		`, runID, *taskID, certificateID, certificateVersionID); err != nil {
+			return 0, err
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO jobs (id, kind, status, idempotency_scope, idempotency_key, payload, automation_task_id, automation_run_id, next_run_at, attempt, max_attempts)
 			VALUES ($1, 'renew', 'queued', $2, $3, jsonb_build_object('certificate_id', $4::text, 'automation_task_id', $5::text), $5::uuid, $6::uuid, now(), 0, 6)
-		`, id.New(), taskID, "scheduler:"+runID, certificateID, taskID, runID); err != nil {
-			_ = tx.Rollback(ctx)
-			return queued, err
+		`, id.New(), *taskID, "scheduler:"+runID, certificateID, *taskID, runID); err != nil {
+			return 0, err
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE automation_tasks
 			SET last_status = 'queued', last_error = NULL, last_error_code = NULL, last_run_at = now(),
 				next_run_at = now() + ($2 * interval '1 minute'), updated_at = now()
 			WHERE id = $1
-		`, taskID, interval); err != nil {
-			_ = tx.Rollback(ctx)
-			return queued, err
+		`, *taskID, interval); err != nil {
+			return 0, err
 		}
-		if err := tx.Commit(ctx); err != nil {
-			return queued, err
-		}
-		queued++
-	}
-	return queued, nil
+
+		return 1, nil
+	})
 }
 
 // queueDueDeliveryAutomationTasks periodically reconciles a certificate's
@@ -1789,15 +1772,10 @@ func (s *Store) queueDueRenewalAutomationTasks(ctx context.Context) (int, error)
 // idempotency scope used by manual and certificate-issued runs makes duplicate
 // scheduler scans and multiple control-plane replicas safe.
 func (s *Store) queueDueDeliveryAutomationTasks(ctx context.Context) (int, error) {
-	queued := 0
-	for {
-		tx, err := s.pool.Begin(ctx)
-		if err != nil {
-			return queued, err
-		}
-		var taskID, certificateID, versionID, actionType, credentialID string
+	return s.scanPolicies(ctx, func(ctx context.Context, tx pgx.Tx, failed []string, taskID *string) (int, error) {
+		var certificateID, versionID, actionType, credentialID string
 		var interval int
-		err = tx.QueryRow(ctx, `
+		err := tx.QueryRow(ctx, `
 			SELECT a.id, a.certificate_id, c.current_certificate_version_id::text, a.action_type,
 				COALESCE(a.cloud_credential_id::text, ''), a.interval_minutes
 			FROM automation_tasks a
@@ -1805,68 +1783,57 @@ func (s *Store) queueDueDeliveryAutomationTasks(ctx context.Context) (int, error
 			WHERE a.enabled AND a.deleted_at IS NULL AND a.action_type IN ('upload_ssl', 'deploy_alb')
 				AND a.next_run_at <= now() AND c.deleted_at IS NULL
  AND (a.action_type<>'deploy_alb' OR EXISTS(SELECT 1 FROM certificate_site_links l WHERE l.task_id=a.id AND l.auto_deploy))
-			ORDER BY a.next_run_at
+			AND a.id <> ALL($1::uuid[])
+ ORDER BY a.next_run_at,a.id
 			FOR UPDATE OF a, c SKIP LOCKED
 			LIMIT 1
-		`).Scan(&taskID, &certificateID, &versionID, &actionType, &credentialID, &interval)
+		`, failed).Scan(taskID, &certificateID, &versionID, &actionType, &credentialID, &interval)
 		if err == pgx.ErrNoRows {
-			_ = tx.Rollback(ctx)
-			break
+			return 0, nil
 		}
 		if err != nil {
-			_ = tx.Rollback(ctx)
-			return queued, err
+			return 0, err
 		}
 
 		var running bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM automation_runs WHERE automation_task_id = $1 AND status IN ('queued', 'running', 'waiting_user'))`, taskID).Scan(&running); err != nil {
-			_ = tx.Rollback(ctx)
-			return queued, err
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM automation_runs WHERE automation_task_id = $1 AND status IN ('queued', 'running', 'waiting_user'))`, *taskID).Scan(&running); err != nil {
+			return 0, err
 		}
 		if running {
-			if _, err := tx.Exec(ctx, `UPDATE automation_tasks SET last_status = 'queued', last_error = 'automation run is still in progress', last_error_code = 'automation_run_in_progress', last_run_at = now(), next_run_at = now() + ($2 * interval '1 minute'), updated_at = now() WHERE id = $1`, taskID, interval); err != nil {
-				_ = tx.Rollback(ctx)
-				return queued, err
+			if _, err := tx.Exec(ctx, `UPDATE automation_tasks SET last_status = 'queued', last_error = 'automation run is still in progress', last_error_code = 'automation_run_in_progress', last_run_at = now(), next_run_at = now() + ($2 * interval '1 minute'), updated_at = now() WHERE id = $1`, *taskID, interval); err != nil {
+				return 0, err
 			}
-			if err := tx.Commit(ctx); err != nil {
-				return queued, err
-			}
-			continue
+
+			return 0, nil
 		}
 
 		targetIDs := make([]string, 0)
 		if actionType == "deploy_alb" {
 			rows, err := tx.Query(ctx, `SELECT t.deployment_target_id::text FROM automation_task_targets t
  JOIN certificate_site_links l ON l.task_id=t.automation_task_id AND l.deployment_target_id=t.deployment_target_id
- WHERE t.automation_task_id = $1 AND l.auto_deploy ORDER BY t.position`, taskID)
+ WHERE t.automation_task_id = $1 AND l.auto_deploy ORDER BY t.position`, *taskID)
 			if err != nil {
-				_ = tx.Rollback(ctx)
-				return queued, err
+				return 0, err
 			}
 			for rows.Next() {
 				var targetID string
 				if err := rows.Scan(&targetID); err != nil {
 					rows.Close()
-					_ = tx.Rollback(ctx)
-					return queued, err
+					return 0, err
 				}
 				targetIDs = append(targetIDs, targetID)
 			}
 			if err := rows.Err(); err != nil {
 				rows.Close()
-				_ = tx.Rollback(ctx)
-				return queued, err
+				return 0, err
 			}
 			rows.Close()
 			if len(targetIDs) == 0 {
-				if _, err := tx.Exec(ctx, `UPDATE automation_tasks SET last_status = 'failed', last_error = 'automation task has no enabled deployment targets', last_error_code = 'deployment_failed', last_run_at = now(), next_run_at = now() + ($2 * interval '1 minute'), updated_at = now() WHERE id = $1`, taskID, interval); err != nil {
-					_ = tx.Rollback(ctx)
-					return queued, err
+				if _, err := tx.Exec(ctx, `UPDATE automation_tasks SET last_status = 'failed', last_error = 'automation task has no enabled deployment targets', last_error_code = 'deployment_failed', last_run_at = now(), next_run_at = now() + ($2 * interval '1 minute'), updated_at = now() WHERE id = $1`, *taskID, interval); err != nil {
+					return 0, err
 				}
-				if err := tx.Commit(ctx); err != nil {
-					return queued, err
-				}
-				continue
+
+				return 0, nil
 			}
 		}
 
@@ -1875,9 +1842,8 @@ func (s *Store) queueDueDeliveryAutomationTasks(ctx context.Context) (int, error
 		if actionType == "deploy_alb" {
 			totalJobs = len(targetIDs)
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO automation_runs (id, automation_task_id, certificate_id, certificate_version_id, trigger_type, status, total_jobs) VALUES ($1, $2, $3, $4, 'scheduler', 'queued', $5)`, runID, taskID, certificateID, versionID, totalJobs); err != nil {
-			_ = tx.Rollback(ctx)
-			return queued, err
+		if _, err := tx.Exec(ctx, `INSERT INTO automation_runs (id, automation_task_id, certificate_id, certificate_version_id, trigger_type, status, total_jobs) VALUES ($1, $2, $3, $4, 'scheduler', 'queued', $5)`, runID, *taskID, certificateID, versionID, totalJobs); err != nil {
+			return 0, err
 		}
 		queuedJobs := 0
 		if actionType == "upload_ssl" {
@@ -1885,10 +1851,9 @@ func (s *Store) queueDueDeliveryAutomationTasks(ctx context.Context) (int, error
 				INSERT INTO jobs (id, kind, status, idempotency_scope, idempotency_key, payload, automation_task_id, automation_run_id, next_run_at, attempt, max_attempts)
 				VALUES ($1, 'upload', 'queued', $2, $3, jsonb_build_object('certificate_id', $4::text, 'cloud_credential_id', $5::text), $7::uuid, $6::uuid, now(), 0, 5)
 				ON CONFLICT (idempotency_scope, idempotency_key) DO NOTHING
-			`, id.New(), taskID, "scheduler:"+runID, certificateID, credentialID, runID, taskID)
+			`, id.New(), *taskID, "scheduler:"+runID, certificateID, credentialID, runID, *taskID)
 			if err != nil {
-				_ = tx.Rollback(ctx)
-				return queued, err
+				return 0, err
 			}
 			queuedJobs = int(result.RowsAffected())
 		} else {
@@ -1897,34 +1862,28 @@ func (s *Store) queueDueDeliveryAutomationTasks(ctx context.Context) (int, error
 					INSERT INTO jobs (id, kind, status, idempotency_scope, idempotency_key, payload, automation_task_id, automation_run_id, next_run_at, attempt, max_attempts)
 					VALUES ($1, 'deploy', 'queued', $2, $3, jsonb_build_object('certificate_id', $4::text, 'deployment_target_id', $5::text), $7::uuid, $6::uuid, now(), 0, 5)
 					ON CONFLICT (idempotency_scope, idempotency_key) DO NOTHING
-				`, id.New(), taskID, "scheduler:"+runID+":"+targetID, certificateID, targetID, runID, taskID)
+				`, id.New(), *taskID, "scheduler:"+runID+":"+targetID, certificateID, targetID, runID, *taskID)
 				if err != nil {
-					_ = tx.Rollback(ctx)
-					return queued, err
+					return 0, err
 				}
 				queuedJobs += int(result.RowsAffected())
 			}
 		}
 		if queuedJobs == 0 {
 			if _, err := tx.Exec(ctx, `DELETE FROM automation_runs WHERE id = $1`, runID); err != nil {
-				_ = tx.Rollback(ctx)
-				return queued, err
+				return 0, err
 			}
 		}
 		status, message, errorCode := "queued", "", ""
 		if queuedJobs == 0 {
 			status, message, errorCode = "skipped", "the current certificate version is already queued or synchronized", "automation_run_in_progress"
 		}
-		if _, err := tx.Exec(ctx, `UPDATE automation_tasks SET last_status = $2, last_error = NULLIF($3, ''), last_error_code = NULLIF($4, ''), last_run_at = now(), next_run_at = now() + ($5 * interval '1 minute'), updated_at = now() WHERE id = $1`, taskID, status, message, errorCode, interval); err != nil {
-			_ = tx.Rollback(ctx)
-			return queued, err
+		if _, err := tx.Exec(ctx, `UPDATE automation_tasks SET last_status = $2, last_error = NULLIF($3, ''), last_error_code = NULLIF($4, ''), last_run_at = now(), next_run_at = now() + ($5 * interval '1 minute'), updated_at = now() WHERE id = $1`, *taskID, status, message, errorCode, interval); err != nil {
+			return 0, err
 		}
-		if err := tx.Commit(ctx); err != nil {
-			return queued, err
-		}
-		queued += queuedJobs
-	}
-	return queued, nil
+
+		return queuedJobs, nil
+	})
 }
 
 func (s *Store) SaveManualChallenge(ctx context.Context, challenge ManualChallenge) error {

@@ -4,6 +4,7 @@ import { Badge, Button, Checkbox, Input, ListBox, Popover } from "@heroui/react"
 import { Bell, BellRing, CheckCheck, Clock3, FileKey2, ListChecks, Search, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { monitorTitle } from "@/lib/monitor";
 import { useLocale, type TranslationKey } from "@/components/providers/locale-provider";
 import { ModalCancelButton, ResourceModal } from "@/components/ui/resource-modal";
 import { StatusTag } from "@/components/ui/status-tag";
@@ -12,6 +13,7 @@ import { apiRequest } from "@/lib/api-client";
 type Notification = {
   id: number;
   topic:
+    | "monitor.incident"
     | "certificate.incident"
     | "certificate.expiry"
     | "certificate.status"
@@ -43,6 +45,8 @@ type NotificationPage = {
 };
 
 const statusLabels: Record<string, TranslationKey> = {
+  disabled: "status.disabled",
+  escalated: "status.escalated",
   recovered: "status.recovered",
   expired: "status.expired",
   expiring: "status.expiring",
@@ -57,6 +61,7 @@ const statusLabels: Record<string, TranslationKey> = {
 };
 
 function notificationTitle(item: Notification, t: ReturnType<typeof useLocale>["t"]) {
+  if (item.topic === "monitor.incident") return monitorTitle(item.payload,t);
   if (item.topic === "certificate.expiry")
     return t(item.status === "expired" ? "notice.expired" : "notice.expiry", {
       name: item.payload.name || "",
@@ -182,6 +187,10 @@ export function NotificationCenter({ workspace = false }: { workspace?: boolean 
   function navigateFromDetail() {
     if (!selected) return;
     setSelected(null);
+    if (selected.topic === "monitor.incident") {
+      router.push("/workspace/activity?incidentId=" + encodeURIComponent(selected.resourceId));
+      return;
+    }
     if (selected.topic === "execution.status") {
       const cert = selected.payload.certificateId;
       router.push(workspace ? "/workspace/activity" + (cert ? "?certificateId=" + encodeURIComponent(cert) : "") : "/executions");
@@ -378,7 +387,7 @@ export function NotificationCenter({ workspace = false }: { workspace?: boolean 
                 ) : (
                   <FileKey2 size={16} />
                 )}
-                {selected.topic === "execution.status"
+                {selected.topic === "monitor.incident" ? (locale==="en"?"View incident":"查看告警") : selected.topic === "execution.status"
                   ? t("notification.openExecutions")
                   : selected.topic === "verification.status"
                     ? t("notification.openResource")

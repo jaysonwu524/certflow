@@ -428,6 +428,7 @@ export type WorkspaceCertificate = Pick<
   attention: boolean;
   expiring: boolean;
   canManage: boolean;
+  incidentId: string;
   advancedRenewal: boolean;
   sites: WorkspaceSite[];
 };
@@ -459,4 +460,35 @@ export type WorkspaceActivity = {
 
 export function getWorkspaceActivity(params: URLSearchParams) {
   return apiGet<{ data: WorkspaceActivity[] }>("/workspace/activity?" + params, { data: [] });
+}
+
+export type Monitoring = {
+  heartbeat: string | null;
+  worker: string | null;
+  leased: number;
+  oldestDueSeconds: number;
+  stages: null | {
+    stage: string;
+    startedAt: string | null;
+    finishedAt: string | null;
+    succeededAt: string | null;
+    failures: number;
+    affected: number;
+    errorCode: string;
+  }[];
+  incidents: {
+    id: string;
+    kind: string;
+    component: string;
+    name: string;
+    severity: string;
+    certificateId: string;
+    openedAt: string;
+    closedAt: string | null;
+    resolution: string;
+  }[];
+};
+
+export function getMonitoring(params: URLSearchParams) {
+  return apiGet<Monitoring | null>("/workspace/monitor?" + params, null);
 }

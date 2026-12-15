@@ -74,6 +74,7 @@ type Worker struct {
 	handlers      map[string]Handler
 	observer      Observer
 	lastQueuePoll time.Time
+	lastProgress  time.Time
 }
 
 func New(s *store.Store, logger *slog.Logger, observers ...Observer) *Worker {
@@ -137,6 +138,13 @@ func (w *Worker) tick(ctx context.Context) {
 			w.logger.Error("claim job", "error", err)
 		}
 		return
+	}
+	if time.Since(w.lastProgress) >= 30*time.Second {
+		if err := w.store.WorkerProgress(ctx, w.workerID); err != nil {
+			w.logger.Warn("record worker progress", "error", err)
+		} else {
+			w.lastProgress = time.Now()
+		}
 	}
 	if job == nil {
 		return

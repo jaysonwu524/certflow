@@ -1,4 +1,4 @@
-import { getWorkspaceActivity } from "@/lib/api";
+import { getMonitoring, getWorkspaceActivity } from "@/lib/api";
 import { Activity } from "./activity";
 
 export default async function ActivityPage({
@@ -12,6 +12,8 @@ export default async function ActivityPage({
     const value = input[key];
     if (typeof value === "string" && value) params.set(key, value);
   }
-  const response = await getWorkspaceActivity(params);
-  return <Activity items={response.data.data} unavailable={response.unavailable} />;
+  const query = new URLSearchParams(params);
+  if (typeof input.incidentId === "string") query.set("incidentId", input.incidentId);
+  const [response, monitor] = await Promise.all([getWorkspaceActivity(params), getMonitoring(query)]);
+  return <Activity monitor={monitor.data} items={response.data.data} unavailable={response.unavailable} />;
 }

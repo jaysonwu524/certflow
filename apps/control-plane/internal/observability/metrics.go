@@ -19,10 +19,13 @@ import (
 // explicit prevents duplicate registration when several Server instances are
 // created by unit tests.
 type Metrics struct {
-	registry *prometheus.Registry
-	started  time.Time
-	stateMu  sync.RWMutex
-	state    metricState
+	registry          *prometheus.Registry
+	scans             *prometheus.GaugeVec
+	heartbeat, oldest prometheus.Gauge
+	alerts            *prometheus.GaugeVec
+	started           time.Time
+	stateMu           sync.RWMutex
+	state             metricState
 
 	httpRequests  *prometheus.CounterVec
 	httpDuration  *prometheus.HistogramVec
@@ -135,7 +138,11 @@ func NewMetrics() *Metrics {
 		Name: "certflow_provider_requests_total",
 		Help: "Cloud provider API requests by provider, operation and result.",
 	}, []string{"provider", "operation", "status"})
-	metrics.registry.MustRegister(
+	metrics.scans = prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "certflow_scan_last_success_timestamp_seconds", Help: "Most recent successful scan by stage."}, []string{"stage"})
+	metrics.heartbeat = prometheus.NewGauge(prometheus.GaugeOpts{Name: "certflow_heartbeat_timestamp_seconds", Help: "Most recent successful monitor sample."})
+	metrics.oldest = prometheus.NewGauge(prometheus.GaugeOpts{Name: "certflow_oldest_due_seconds", Help: "Age of oldest runnable job."})
+	metrics.alerts = prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "certflow_open_alerts", Help: "Open incidents by category."}, []string{"kind", "severity"})
+	metrics.registry.MustRegister(metrics.scans, metrics.heartbeat, metrics.oldest, metrics.alerts,
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 		metrics.httpRequests,

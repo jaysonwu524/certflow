@@ -185,3 +185,24 @@
     min-height: 44px;
   }
 }
+
+.panel + .panel {
+  margin-top: var(--gap);
+}
+.panel > .line:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.panel summary {
+  cursor: pointer;
+  padding-block: 10px;
+  font-weight: 550;
+}
+.stages {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 212px), 1fr));
+  gap: 16px;
+  margin-top: 16px;
+  border-top: var(--line);
+  padding-top: 16px;
+}

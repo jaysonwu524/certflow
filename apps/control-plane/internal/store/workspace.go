@@ -31,6 +31,7 @@ type WorkspaceSite struct {
 }
 
 type WorkspaceCertificate struct {
+	IncidentID      string          `json:"incidentId"`
 	CanManage       bool            `json:"canManage"`
 	ID              string          `json:"id"`
 	Name            string          `json:"name"`

@@ -28,13 +28,16 @@ WITH visible AS (
          bool_or(strpos(lower(name),lower($2))>0 OR strpos(lower(hostname),lower($2))>0) AS matched
   FROM sites GROUP BY certificate_id
 ), matches AS (
-  SELECT c.id,c.created_at,
+  SELECT c.id,c.created_at,i.id AS incident,
+
          c.status IN ('failed','expired','revoked') OR c.waiting OR c.revoked_at IS NOT NULL
            OR COALESCE(c.not_after<=now(),false) OR COALESCE(c.last_error,'')<>''
-           OR COALESCE(s.failed,false) AS attention,
+           OR i.id IS NOT NULL OR COALESCE(s.failed,false) AS attention,
          COALESCE(c.not_after>now() AND c.not_after<=now()+interval '30 days'
            AND c.revoked_at IS NULL AND c.status NOT IN ('revoked','disabled','expired'),false) AS expiring
   FROM visible c LEFT JOIN site_summary s ON s.certificate_id=c.id
+  LEFT JOIN LATERAL (SELECT id FROM monitor_incidents WHERE certificate_id=c.id AND closed_at IS NULL
+    ORDER BY opened_at DESC LIMIT 1) i ON true
   WHERE $2='' OR strpos(lower(c.name),lower($2))>0 OR s.matched
     OR EXISTS(SELECT FROM unnest(c.domains) AS domain WHERE strpos(lower(domain),lower($2))>0)
 ), ranked AS (
@@ -46,7 +49,7 @@ WITH visible AS (
   SELECT c.id,c.name,c.domains,c.status,c.owner_user_id::text=$7 AS "canManage",c.key_algorithm AS "keyAlgorithm",c.validation_mode AS "validationMode",
          c.last_error_code AS "errorCode",c.last_error AS "lastError",c.not_before AS "notBefore",c.not_after AS "notAfter",
          c.renew_before_days AS "renewBeforeDays",p.next_check AS "nextCheck",p.advanced AS "advancedRenewal",
-         c.waiting AS "waitingDNS",r.attention,r.expiring,c.created_at,
+         r.incident AS "incidentId",c.waiting AS "waitingDNS",r.attention,r.expiring,c.created_at,
          COALESCE((SELECT jsonb_agg(to_jsonb(s)-'certificate_id' ORDER BY s.name,s.id)
                    FROM sites s WHERE s.certificate_id=c.id),'[]') AS sites
   FROM ranked r JOIN chosen USING(page) JOIN visible c USING(id)

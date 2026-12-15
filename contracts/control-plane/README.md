@@ -15,3 +15,7 @@ Pages start at 1 with 20 certificates per page. A matching `selected` certificat
 - POST /api/v1/certificates accepts optional `requestId` and `manualTargetIds`. Repeating the same request for one owner returns the original ID. Reusing its key with different inputs returns 409. Manual sites remain linked without automatic delivery. Each configured site hostname must match a SAN.
 - POST /api/v1/certificates/{certificateID}/lifecycle accepts `pause`, `resume` and `attach_manual` with `targetId`. A pause keeps the binding and suppresses scheduled and new-version delivery for that site across policy sources. Active deployments must finish before pausing. Resuming restores the previous policy without a forced upload. Use `enable` with optional `renewBeforeDays` from 1 to 90 to adjust renewal independently.
 - GET /api/v1/workspace/activity supports `certificateId`, `targetId`, `jobId` and `scope=mine`. It returns up to 100 recent jobs with the latest attempt, retry time and incident recovery status. No job payloads or secret material are returned.
+
+### Automation monitoring
+
+GET /api/v1/workspace/monitor returns up to 100 incidents, open first. Filters include `certificateId`, `incidentId` and `scope=mine`. Only the global admin view includes stage progress, worker polling, queue age and lease count. A null last success means no successful scan has been recorded. The monitor.incident event uses the incident ID and a status of failed, escalated, disabled or recovered. Service readiness remains independent of scheduling results.

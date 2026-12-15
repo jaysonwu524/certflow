@@ -333,6 +333,11 @@ func notificationSubject(event domain.RealtimeEvent) string {
 	if event.Topic == "certificate.status" && payload["kind"] == "renew" && event.Status == "issued" {
 		return "CertFlow · 续签成功 · " + name
 	}
+	if event.Topic == "monitor.incident" {
+		kind := map[string]string{"scan": "扫描中断", "worker": "执行队列积压", "overdue": "计划逾期", "renewal_risk": "续期风险", "channel": "通知投递异常"}[fmt.Sprint(payload["kind"])]
+		status := map[string]string{"failed": "告警", "recovered": "已恢复", "escalated": "已升级", "disabled": "已停用"}[event.Status]
+		return "CertFlow · " + kind + " · " + status + " · " + name
+	}
 	if event.Topic == "certificate.expiry" {
 		if event.Status == "expired" {
 			return "CertFlow · 证书已过期 · " + name

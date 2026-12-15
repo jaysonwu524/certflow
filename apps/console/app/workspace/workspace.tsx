@@ -312,6 +312,11 @@ function Detail({ cert: c, now }: { cert: WorkspaceCertificate; now: number }) {
             {[...c.domains, c.keyAlgorithm.toUpperCase().replace("_", " ")].join("　·　")}
           </p>
           {c.lastError && <p className={styles.warn}>{translateErrorCode(c.errorCode, c.lastError, t)}</p>}
+          {c.incidentId && (
+            <Link href={"/workspace/activity?incidentId=" + c.incidentId}>
+              {zh ? "查看自动化告警" : "View automation alert"} →
+            </Link>
+          )}
           {c.waitingDNS && (
             <Link href={`/certificates/${c.id}/manual-validation`}>
               {zh ? "继续手动 DNS 验证" : "Continue manual DNS verification"} →

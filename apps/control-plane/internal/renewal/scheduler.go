@@ -54,10 +54,15 @@ func (s *Scheduler) Run(ctx context.Context) {
 
 func (s *Scheduler) scan(ctx context.Context) {
 	started := time.Now()
-	count, err := s.store.QueueDueAutomationTasks(ctx)
-	inspections, inspectionErr := s.store.QueueSiteInspections(ctx)
-	count += inspections
-	err = errors.Join(err, inspectionErr, s.store.AlertExpiringCertificates(ctx))
+	count := 0
+	var err error
+	for _, stage := range []string{"renewal", "delivery", "inspection", "expiry"} {
+		affected, stageErr := s.store.Scan(ctx, stage)
+		if stage != "expiry" {
+			count += affected
+		}
+		err = errors.Join(err, stageErr)
+	}
 	s.refreshCertificateExpiry(ctx)
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
