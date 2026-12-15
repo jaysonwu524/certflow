@@ -38,3 +38,11 @@ POST /api/v1/takeovers accepts an `action` and the following fields.
 - `cancel` takes `id` and returns 204 for an observing, waiting or review plan. For accepted plans use the certificate lifecycle action `detach` with `targetId`. Neither operation restores or deletes a cloud certificate.
 
 Each accepted listener gets a new target with read-only checks enabled. A changed default before first replacement or an unexpected readback blocks further deployment for that association. Review the observed ID, unlink the site and preview again. The provider update is unconditional, so a concurrent external edit between the last read and write remains possible.
+
+### Personal chat notifications
+
+GET /api/v1/profile/bots returns the caller's saved channels in `data`, including `provider` (feishu, dingtalk or wecom), `revision`, `enabled`, `paused`, `renewals`, `signed` and the ten most recent deliveries per provider. Neither URLs nor signing keys are returned. This also applies to administrators.
+
+PUT /api/v1/profile/bots takes `provider`, `revision` (zero on creation), `enabled` and `renewals`. Supply `url` on creation or to replace the entire destination, including the optional `secret` for Feishu and DingTalk. Omit both to keep the current destination. A stale revision returns 409. Save does not send a test. New channels default to off. Enabled channels receive expiry, incidents, recovery and takeover review. Successful renewals are opt-in.
+
+POST /api/v1/profile/bots takes `provider` and the saved `revision`. It queues one test even when automatic delivery is off. A 202 response acknowledges queueing only. An outstanding test, a test within 30 seconds or a stale revision returns 409. Check the history for provider acceptance. Tests never create certificate tasks, inbox events or email. Automatic delivery pauses after a permanent refusal or five failed attempts. A successful test clears the pause. Replacing the destination invalidates queued work. A request already in flight can still reach the old destination.

@@ -363,7 +363,9 @@ func (s *Store) LatestRealtimeEventID(ctx context.Context) (int64, error) {
 }
 
 func (s *Store) PruneRealtimeEvents(ctx context.Context, before time.Time) (int64, error) {
-	result, err := s.pool.Exec(ctx, `DELETE FROM realtime_events WHERE created_at < $1`, before)
+	result, err := s.pool.Exec(ctx, `WITH tests AS (
+        DELETE FROM bot_deliveries WHERE event_id IS NULL AND created_at < $1
+    ) DELETE FROM realtime_events WHERE created_at < $1`, before)
 	if err != nil {
 		return 0, err
 	}

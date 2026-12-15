@@ -45,6 +45,9 @@ WITH active AS MATERIALIZED (
  AND NOT EXISTS(SELECT FROM notification_deliveries ok WHERE ok.owner_user_id=d.owner_user_id
   AND ok.channel=d.channel AND ok.endpoint_id IS NOT DISTINCT FROM d.endpoint_id
   AND ok.status='succeeded' AND ok.updated_at>d.updated_at)
+ UNION ALL
+ SELECT DISTINCT 'channel',provider,NULL::uuid,NULL::uuid,provider,'warning'
+ FROM notification_bots WHERE enabled AND paused
 ), opened AS (
  INSERT INTO monitor_incidents(kind,component,owner_id,certificate_id,name,severity)
  SELECT * FROM problems

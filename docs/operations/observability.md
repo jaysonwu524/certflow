@@ -41,7 +41,7 @@ scrape_configs:
 | `certflow_scheduler_runs_total` | `status` | 自动化调度扫描的结果。 |
 | `certflow_scheduler_jobs_queued_total` | `type` | 调度器入队的任务数。 |
 | `certflow_certificates_expiring_total` | `window` | 7 天和 30 天内到期的已签发证书数。 |
-| `certflow_notification_deliveries_total` | `channel`、`status` | 邮件和 Webhook 通知投递结果。 |
+| `certflow_notification_deliveries_total` | `channel`、`status` | 邮件、Webhook、飞书、钉钉和企业微信的投递尝试结果。 |
 | `certflow_provider_requests_total` | `provider`、`operation`、`status` | 阿里云 RPC 请求结果。 |
 
 所有标签均为固定、低基数的系统维度。不会将用户、证书、任务、域名、IP、Webhook URL、AccessKey 或原始错误内容作为标签。
@@ -53,9 +53,19 @@ scrape_configs:
 - `increase(certflow_jobs_completed_total{status="failed"}[15m]) > 0`：人工检查失败执行及通知通道。
 - `certflow_job_queue_depth` 长时间高于日常基线：worker 或外部服务阻塞。
 - `certflow_certificates_expiring_total{window="7d"} > 0`：核查续期自动化和 DNS 凭证。
-- `increase(certflow_notification_deliveries_total{status="failed"}[15m]) > 0`：检查 SMTP 或 Webhook 可达性。
+- `increase(certflow_notification_deliveries_total{status="failed"}[15m]) > 0`：按渠道检查 SMTP、Webhook 或群机器人的投递记录。
 
 告警消息应包含 dashboard 链接与运行环境，不应包含任何请求体、凭证或私钥。
+
+## 群机器人通知
+
+从「设置 → 群机器人通知」选择飞书、钉钉或企业微信。每个用户在每个平台可以保存一个群机器人。消息会包含证书名或网站名，只选择允许接收这些信息的群。飞书和钉钉可填写签名密钥，使用关键词校验时可配置 `CertFlow`。地址和密钥加密保存，更换地址时需要重新填写密钥。
+
+建议先关闭自动通知并保存，再点击「发送测试」。每个平台的测试间隔至少 30 秒。测试只向选中的群发送一条消息。「平台已接收」表示接口接受了请求，仍需确认群里能看到消息。测试失败不会启动自动重试。启用自动通知后会发送临期、异常、恢复及接管复核提醒。续期成功通知需另行勾选。
+
+「最近投递」按平台显示最近十条记录。网络错误、限流或异常响应最多尝试五次，重试间隔依次为 30、60、90、120 秒。明确拒收或耗尽重试时暂停该渠道，其他渠道和签发任务继续运行。检查平台错误码、地址和加签设置，保存修正后再次测试。平台接受测试后解除暂停。修改配置会取消排队中的旧通知，已经发出的请求仍可能到达原群。请求超时后的重试可能产生重复消息。
+
+管理员可在活动记录中查看按平台汇总的渠道故障。此功能依赖控制面运行，停机告警仍需[独立监测](./watchdog.md)。
 
 ## 日志与关联
 

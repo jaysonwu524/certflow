@@ -68,6 +68,7 @@ func (h *realtimeHub) publish(event domain.RealtimeEvent) {
 func (s *Server) RunRealtime(ctx context.Context, logger *slog.Logger) {
 	go s.pruneRealtimeEvents(ctx, logger)
 	go s.runNotificationDeliveries(ctx, logger)
+	go s.runBotDeliveries(ctx, logger)
 	for {
 		err := s.store.ListenRealtimeEvents(ctx, s.realtime.publish)
 		if ctx.Err() != nil {

@@ -1,7 +1,7 @@
 "use client";
 import { Card } from "@heroui/react";
 import Link from "@/components/ui/app-link";
-import { ChevronRight, Cloud, ShieldCheck, Cable, Mail, History, Workflow, UserCircle } from "lucide-react";
+import { ChevronRight, Cloud, ShieldCheck, Cable, Mail, History, Workflow, UserCircle, MessagesSquare } from "lucide-react";
 import { useLocale } from "@/components/providers/locale-provider";
 
 export function SettingsLinks({ admin }: { admin: boolean }) {
@@ -31,6 +31,12 @@ export function SettingsLinks({ admin }: { admin: boolean }) {
       title: zh ? "账户与通知" : "Account and notifications",
       items: [
         { href: "/profile", icon: UserCircle, label: t("account.profile"), hint: t("section.profile") },
+        {
+          href: "/settings/bots",
+          icon: MessagesSquare,
+          label: zh ? "群机器人通知" : "Chat notifications",
+          hint: zh ? "飞书、钉钉、企业微信及投递记录" : "Feishu, DingTalk, WeCom and delivery history",
+        },
         ...(admin
           ? [
               {
