@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-15
+
+### Fixed
+- Check uploaded Aliyun certificates with `GetUserCertificateDetail` and `CertFilter=true`. Stop synchronization if the lookup fails or returns an unexpected ID, preventing duplicate uploads on API errors.
+- Clarify how to investigate a duplicate certificate name in the console.
+
+### Upgrade
+- Both services can upgrade from v1.1.1 without database migrations. The cloud account needs permission for `yundun-cert:GetUserCertificateDetail`.
+
 ## [1.1.1] - 2026-12-15
 
 ### Fixed
@@ -76,6 +85,8 @@ CertFlow follows [Semantic Versioning](https://semver.org/):
 
 ---
 
-[Unreleased]: https://github.com/jaysonwu524/certflow/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/jaysonwu524/certflow/compare/v1.1.2...HEAD
+[1.1.2]: https://github.com/jaysonwu524/certflow/compare/v1.1.1...v1.1.2
+[1.1.1]: https://github.com/jaysonwu524/certflow/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/jaysonwu524/certflow/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/jaysonwu524/certflow/releases/tag/v1.0.0

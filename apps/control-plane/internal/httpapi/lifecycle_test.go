@@ -17,6 +17,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -36,16 +37,18 @@ import (
 // Exercise the actual Aliyun adapters, including the read before a listener
 // write, without sending HTTP requests outside the test process.
 type localProviders struct {
-	ca        *ecdsa.PrivateKey
-	leaf      []byte
-	txt       string
-	validated bool
-	cleanups  int
-	uploaded  []string
-	installed map[string]string
-	writes    int
-	failOnce  bool
-	dnsDown   bool
+	ca                *ecdsa.PrivateKey
+	leaf              []byte
+	txt               string
+	validated         bool
+	cleanups          int
+	uploaded          []string
+	uploadAttempts    int
+	lookupUnavailable bool
+	installed         map[string]string
+	writes            int
+	failOnce          bool
+	dnsDown           bool
 }
 
 func (a *localProviders) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -61,7 +64,16 @@ func (a *localProviders) RoundTrip(req *http.Request) (*http.Response, error) {
 	listener := req.Form.Get("ListenerId")
 	code, body := 200, "{}"
 	switch action := req.Form.Get("Action"); action {
-	case "GetCallerIdentity", "DescribeUserCertificate":
+	case "GetCallerIdentity":
+	case "GetUserCertificateDetail":
+		if a.lookupUnavailable {
+			code, body = 400, `{"Code":"InvalidAction.NotFound","Message":"The specified api is not found."}`
+			break
+		}
+		if req.Form.Get("CertFilter") != "true" || req.Form.Get("CertId") == "" {
+			return nil, fmt.Errorf("expected a metadata-only certificate lookup")
+		}
+		body = fmt.Sprintf(`{"Id":%s}`, req.Form.Get("CertId"))
 	case "DescribeDomains":
 		if a.dnsDown {
 			return nil, context.DeadlineExceeded
@@ -80,6 +92,11 @@ func (a *localProviders) RoundTrip(req *http.Request) (*http.Response, error) {
 	case "ListListeners":
 		body = `{"Listeners":[{"LoadBalancerId":"lb","ListenerId":"a","ListenerPort":443,"ListenerProtocol":"HTTPS"},{"LoadBalancerId":"lb","ListenerId":"b","ListenerPort":443,"ListenerProtocol":"HTTPS"}]}`
 	case "UploadUserCertificate":
+		a.uploadAttempts++
+		if slices.Contains(a.uploaded, req.Form.Get("Name")) {
+			code, body = 400, `{"Code":"DuplicateName","Message":"Certificate name already exists"}`
+			break
+		}
 		a.uploaded = append(a.uploaded, req.Form.Get("Name"))
 		body = fmt.Sprintf(`{"CertId":%d}`, len(a.uploaded))
 	case "GetListenerAttribute":
@@ -298,6 +315,13 @@ func TestLifecycleAPIAndWorker(t *testing.T) {
 		}
 	}
 	sync := map[string]string{"action": "sync", "targetId": sites[1]}
+	// A missing API action must not cause another upload of the same version.
+	alb.lookupUnavailable = true
+	request("POST", path+"/lifecycle", sync, 204, nil)
+	if run("deploy") == "succeeded" || alb.uploadAttempts != 1 || alb.writes != 1 {
+		t.Fatal("failed certificate lookup should stop deployment without cloud writes")
+	}
+	alb.lookupUnavailable = false
 	for range 2 {
 		request("POST", path+"/lifecycle", sync, 204, nil)
 		request("POST", path+"/lifecycle", sync, 409, nil)

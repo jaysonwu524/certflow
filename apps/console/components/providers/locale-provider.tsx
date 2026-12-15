@@ -299,8 +299,8 @@ export const messages = {
     en: "The Alibaba Cloud API is temporarily unavailable",
   },
   "error.aliyunNameDuplicate": {
-    "zh-CN": "阿里云证书名称已存在，系统会按证书版本生成新的资源名称",
-    en: "The Alibaba Cloud certificate name already exists. A version-specific resource name will be used.",
+    "zh-CN": "阿里云已存在同名证书，请核对云端证书与当前版本的关联",
+    en: "This certificate name already exists in Alibaba Cloud. Check which cloud certificate is linked to the current version.",
   },
   "error.cloudCredentialVerificationFailed": {
     "zh-CN": "云凭证验证失败，请检查凭证和所需权限",
