@@ -1,8 +1,8 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/ui/app-link";
 import { useRouter } from "next/navigation";
-import { Button, Card, Tag, TagGroup } from "@heroui/react";
+import { Button, Card, Tag, TagGroup, EmptyState } from "@heroui/react";
 import {
   Activity,
   AlertTriangle,
@@ -90,13 +90,13 @@ function AttentionTag({
 
 function EmptyPanel({ title, description }: { title: string; description: string }) {
   return (
-    <div className="overview-empty-panel">
+    <EmptyState className="overview-empty-panel">
       <CheckCircle2 size={19} aria-hidden="true" />
       <div>
         <strong>{title}</strong>
         <p>{description}</p>
       </div>
-    </div>
+    </EmptyState>
   );
 }
 

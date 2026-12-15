@@ -1,6 +1,6 @@
 "use client";
 
-import { Table, Tag, TagGroup } from "@heroui/react";
+import { Avatar, Table, Tag, TagGroup } from "@heroui/react";
 import { Activity, CheckCircle2, Clock3, FileKey2, UploadCloud } from "lucide-react";
 import { useLocale } from "@/components/providers/locale-provider";
 import { marketingCopy } from "@/lib/marketing-copy";
@@ -27,9 +27,9 @@ export function MarketingConsolePreview() {
           </span>
           CertFlow
         </div>
-        <div className="marketing-preview-avatar" aria-hidden="true">
-          CF
-        </div>
+        <Avatar className="marketing-preview-avatar" aria-hidden="true">
+          <Avatar.Fallback>CF</Avatar.Fallback>
+        </Avatar>
       </div>
       <div className="marketing-preview-body">
         <aside className="marketing-preview-sidebar" aria-hidden="true">

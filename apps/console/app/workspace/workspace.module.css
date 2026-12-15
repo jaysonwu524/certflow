@@ -54,7 +54,7 @@
 .choice,
 .history,
 .identity,
-.track > div,
+.track > div:not([data-slot="progress-bar"]),
 .policy,
 .policy a,
 .sitesTitle,
@@ -66,7 +66,7 @@
   gap: 8px;
 }
 .heading,
-.track > div,
+.track > div:not([data-slot="progress-bar"]),
 .sitesTitle,
 .pages {
   justify-content: space-between;
@@ -113,6 +113,8 @@
 .library,
 .cert,
 .sites {
+  display: block;
+  padding: 0;
   border-radius: var(--workspace-radius);
   background: var(--surface);
   border: var(--line);
@@ -180,6 +182,7 @@
   overflow-y: auto;
 }
 .choice {
+  width: 100%;
   padding: 14px 12px;
   gap: 12px;
   border-radius: var(--rounded);
@@ -253,14 +256,6 @@
 .domains {
   padding-right: 184px;
 }
-.identity span {
-  font-size: var(--minor);
-  font-weight: 550;
-  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
-  background: color-mix(in srgb, currentColor 7%, transparent);
-  border-radius: 20px;
-  padding: 2px 9px;
-}
 .workspace .domains {
   margin-block: 8px;
   color: var(--muted);
@@ -274,23 +269,15 @@
 .track b {
   font-size: 15px;
 }
-.track progress {
-  display: block;
-  width: 100%;
+.track [data-slot="progress-bar"] {
+  margin-block: 11px;
+}
+.track [data-slot="progress-bar-track"] {
   height: 7px;
-  margin: 11px 0;
-  border-radius: 8px;
-  overflow: hidden;
-  border: none;
-  background: var(--surface-subtle);
-  accent-color: var(--accent);
-}
-.track progress::-webkit-progress-bar {
   background: var(--surface-subtle);
 }
-.track progress::-webkit-progress-value {
+.track [data-slot="progress-bar-fill"] {
   background: var(--accent);
-  border-radius: 8px;
 }
 .policy,
 .site {
@@ -486,4 +473,18 @@
   .links {
     justify-content: start;
   }
+}
+
+.row,
+.history {
+  width: 100%;
+  border-radius: 0;
+}
+.tabs a {
+  border-radius: 0;
+}
+.search [data-slot="input"] {
+  box-shadow: none;
+  border: 0;
+  padding-inline: 0;
 }

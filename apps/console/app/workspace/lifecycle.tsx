@@ -1,8 +1,19 @@
 "use client";
 
+import { SelectField } from "@/components/ui/select-field";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Button, toast } from "@heroui/react";
+import {
+  Button,
+  Spinner,
+  toast,
+  Input,
+  Label,
+  ListBox,
+  Link as HeroLink,
+  Switch,
+  Alert,
+} from "@heroui/react";
 import { useLocale } from "@/components/providers/locale-provider";
 import { ResourceModal, ModalCancelButton } from "@/components/ui/resource-modal";
 import { apiRequest } from "@/lib/api-client";
@@ -164,13 +175,14 @@ export function LifecycleButton({
   }
   return (
     <>
-      <button
+      <Button
+        variant="ghost"
         className={s.action}
-        disabled={pending || loading || ["running", "queued"].includes(site?.syncStatus || "")}
-        onClick={show}
+        isDisabled={pending || loading || ["running", "queued"].includes(site?.syncStatus || "")}
+        onPress={show}
       >
         {label}
-      </button>
+      </Button>
       <ResourceModal
         size="compact"
         isOpen={open}
@@ -194,49 +206,64 @@ export function LifecycleButton({
         <div className={s.dialog}>
           <b>{[cert.name, site?.name, site?.listener].filter(Boolean).join(" · ")}</b>
           {loading ? (
-            <p>{zh ? "正在加载…" : "Loading…"}</p>
+            <p role="status">
+              <Spinner size="sm" /> {zh ? "正在加载…" : "Loading…"}
+            </p>
           ) : (
             <>
               {action === "enable" && (
-                <label>
-                  {zh ? "到期前天数（1–90）" : "Days before expiry (1–90)"}
-                  <input
+                <div className="number-input">
+                  <Label htmlFor="renewal-days">
+                    {zh ? "到期前天数（1–90）" : "Days before expiry (1–90)"}
+                  </Label>
+                  <Input
+                    id="renewal-days"
                     type="number"
                     min={1}
                     max={90}
                     value={days}
                     onChange={(e) => setDays(e.target.value)}
                   />
-                </label>
+                </div>
               )}
               {action === "attach" && (
                 <>
                   {targets.length ? (
-                    <label>
-                      {zh ? "选择网站" : "Choose a site"}
-                      <select value={id} onChange={(e) => setId(e.target.value)}>
-                        <option value="">—</option>
-                        {targets.map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {t.name} · {t.hostname || t.listenerId}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    <SelectField
+                      value={id}
+                      onChange={(value) => setId(value)}
+                      label={zh ? "选择网站" : "Choose a site"}
+                      placeholder="—"
+                    >
+                      {targets.map((t) => (
+                        <ListBox.Item
+                          key={t.id}
+                          id={t.id}
+                          textValue={[t.name, t.hostname || t.listenerId].join(" · ")}
+                        >
+                          {[t.name, t.hostname || t.listenerId].join(" · ")}
+                          <ListBox.ItemIndicator />
+                        </ListBox.Item>
+                      ))}
+                    </SelectField>
                   ) : (
-                    <a href="/sites" target="_blank" rel="noreferrer">
+                    <HeroLink href="/sites" target="_blank" rel="noreferrer">
                       {zh ? "没有匹配且可用的网站，前往添加" : "No matching sites available. Add site"} ↗
-                    </a>
+                    </HeroLink>
                   )}
                   {target && (
                     <p>
                       {target.regionId} · {target.listenerId}
                     </p>
                   )}
-                  <label>
-                    <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} />
-                    {zh ? "自动部署" : "Automatic deployment"}
-                  </label>
+                  <Switch isSelected={auto} onChange={(checked) => setAuto(checked)}>
+                    <Switch.Content>
+                      <Switch.Control>
+                        <Switch.Thumb />
+                      </Switch.Control>
+                      {zh ? "自动部署" : "Automatic deployment"}
+                    </Switch.Content>
+                  </Switch>
                 </>
               )}
               {action === "rollback" &&
@@ -260,7 +287,11 @@ export function LifecycleButton({
               {action !== "rollback" || previous ? <p>{message}</p> : null}
             </>
           )}
-          {error && <p role="alert">{error}</p>}
+          {error && (
+            <Alert status="danger" role="alert">
+              <Alert.Content>{error}</Alert.Content>
+            </Alert>
+          )}
         </div>
       </ResourceModal>
     </>

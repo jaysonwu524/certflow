@@ -2,18 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import {
-  Button,
-  Input,
-  Label,
-  ListBox,
-  Modal,
-  Select,
-  Surface,
-  Table,
-  TextArea,
-  TextField,
-} from "@heroui/react";
+import { Button, Input, Label, ListBox, Modal, Select, Surface, Table, TextArea, TextField, Alert, Form } from "@heroui/react";
 import { KeyRound, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
 import { ApiError } from "@/lib/api-error";
 import { apiRequest } from "@/lib/api-client";
@@ -181,9 +170,9 @@ export function ACMEAccountManager({ accounts }: { accounts: ACMEAccount[] }) {
         </div>
       </div>
       {error && !formTarget && !deleteTarget ? (
-        <div className="form-error" role="alert">
+        <Alert status="danger" className="form-error" role="alert"><Alert.Content>
           {error}
-        </div>
+        </Alert.Content></Alert>
       ) : null}
       <Table className="table-pinned-columns">
         <Table.ScrollContainer>
@@ -353,8 +342,7 @@ function ACMEAccountFormModal({
   }
 
   return (
-    <Modal isOpen={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <Modal.Backdrop>
+    <Modal.Backdrop isOpen={isOpen} onOpenChange={(open) => !open && onClose()}>
         <Modal.Container placement="auto" scroll="inside" size="lg">
           <Modal.Dialog>
             <Modal.CloseTrigger aria-label={t("dns.close")} />
@@ -369,7 +357,7 @@ function ACMEAccountFormModal({
             </Modal.Header>
             <Modal.Body className="p-6">
               <Surface variant="default">
-                <form id="acme-account-form" className="flex flex-col gap-4" onSubmit={submit}>
+                <Form id="acme-account-form" className="flex flex-col gap-4" onSubmit={submit}>
                   <TextField className="w-full" name="name" defaultValue={account?.name ?? ""} isRequired>
                     <Label>{t("common.name")}</Label>
                     <Input placeholder={t("acme.namePlaceholder")} autoComplete="off" />
@@ -428,11 +416,11 @@ function ACMEAccountFormModal({
                   </TextField>
                   <p className="field-help">{t("acme.privateKeyHint")}</p>
                   {error ? (
-                    <div className="form-error" role="alert">
+                    <Alert status="danger" className="form-error" role="alert"><Alert.Content>
                       {error}
-                    </div>
+                    </Alert.Content></Alert>
                   ) : null}
-                </form>
+                </Form>
               </Surface>
             </Modal.Body>
             <Modal.Footer>
@@ -446,7 +434,6 @@ function ACMEAccountFormModal({
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>
-    </Modal>
   );
 }
 
@@ -465,8 +452,7 @@ function DeleteACMEAccountModal({
 }) {
   const { t } = useLocale();
   return (
-    <Modal isOpen={Boolean(account)} onOpenChange={(open) => !open && onClose()}>
-      <Modal.Backdrop>
+    <Modal.Backdrop isOpen={Boolean(account)} onOpenChange={(open) => !open && onClose()}>
         <Modal.Container placement="auto">
           <Modal.Dialog>
             <Modal.CloseTrigger aria-label={t("dns.close")} />
@@ -482,19 +468,21 @@ function DeleteACMEAccountModal({
             <Modal.Body className="p-6">
               <p className="text-sm leading-5 text-muted">{t("acme.deleteHint")}</p>
               {account && (account.certificateCount > 0 || account.automationCount > 0) ? (
-                <div className="resource-warning mt-4" role="status">
-                  {t("acme.relationships", {
-                    certificates: account.certificateCount,
-                    automations: account.automationCount,
-                  })}
-                </div>
+                <Alert status="warning" className="resource-warning mt-4" role="status">
+                  <Alert.Content>
+                    {t("acme.relationships", {
+                      certificates: account.certificateCount,
+                      automations: account.automationCount,
+                    })}
+                  </Alert.Content>
+                </Alert>
               ) : (
                 <p className="field-help mt-4">{t("acme.noRelationships")}</p>
               )}
               {error ? (
-                <div className="form-error mt-4" role="alert">
+                <Alert status="danger" className="form-error mt-4" role="alert"><Alert.Content>
                   {error}
-                </div>
+                </Alert.Content></Alert>
               ) : null}
             </Modal.Body>
             <Modal.Footer>
@@ -508,15 +496,13 @@ function DeleteACMEAccountModal({
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>
-    </Modal>
   );
 }
 
 function ACMEAccountDetailsModal({ account, onClose }: { account: ACMEAccount | null; onClose: () => void }) {
   const { locale, t } = useLocale();
   return (
-    <Modal isOpen={Boolean(account)} onOpenChange={(open) => !open && onClose()}>
-      <Modal.Backdrop>
+    <Modal.Backdrop isOpen={Boolean(account)} onOpenChange={(open) => !open && onClose()}>
         <Modal.Container placement="auto" scroll="inside" size="lg">
           <Modal.Dialog>
             <Modal.CloseTrigger aria-label={t("dns.close")} />
@@ -596,9 +582,9 @@ function ACMEAccountDetailsModal({ account, onClose }: { account: ACMEAccount | 
                       <Input />
                     </TextField>
                     {account.lastError ? (
-                      <p className="form-error" role="alert">
+                      <Alert status="danger" className="form-error" role="alert"><Alert.Content>
                         {t("acme.lastVerificationFailed", { error: translateErrorCode(account.lastErrorCode, account.lastError, t) })}
-                      </p>
+                      </Alert.Content></Alert>
                     ) : null}
                     <p className="field-help">{t("acme.privateKeyProtected")}</p>
                   </div>
@@ -613,7 +599,6 @@ function ACMEAccountDetailsModal({ account, onClose }: { account: ACMEAccount | 
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>
-    </Modal>
   );
 }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { Badge, Button, Checkbox, Input, ListBox, Popover } from "@heroui/react";
+import { Badge, Button, Spinner, EmptyState, Checkbox, Input, ListBox, Popover } from "@heroui/react";
 import { Bell, BellRing, CheckCheck, Clock3, FileKey2, ListChecks, Search, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -225,29 +225,27 @@ export function NotificationCenter({ workspace = false }: { workspace?: boolean 
   return (
     <>
       <Popover isOpen={isOpen} onOpenChange={setIsOpen}>
-        <Popover.Trigger className="notification-popover-trigger">
-          <Badge.Anchor className="notification-badge-anchor">
-            <Button
-              className="notification-trigger"
-              variant="ghost"
-              isIconOnly
-              aria-label={t("notification.title")}
+        <Badge.Anchor className="notification-badge-anchor">
+          <Button
+            className="notification-trigger"
+            variant="ghost"
+            isIconOnly
+            aria-label={t("notification.title")}
+          >
+            <Bell size={17} aria-hidden="true" />
+          </Button>
+          {unreadCount > 0 ? (
+            <Badge
+              color="danger"
+              placement="top-right"
+              size="sm"
+              variant="primary"
+              className="notification-badge"
             >
-              <Bell size={17} aria-hidden="true" />
-            </Button>
-            {unreadCount > 0 ? (
-              <Badge
-                color="danger"
-                placement="top-right"
-                size="sm"
-                variant="primary"
-                className="notification-badge"
-              >
-                <Badge.Label>{unreadCount > 99 ? "99+" : unreadCount}</Badge.Label>
-              </Badge>
-            ) : null}
-          </Badge.Anchor>
-        </Popover.Trigger>
+              <Badge.Label>{unreadCount > 99 ? "99+" : unreadCount}</Badge.Label>
+            </Badge>
+          ) : null}
+        </Badge.Anchor>
         <Popover.Content placement="bottom end" className="notification-popover">
           <Popover.Dialog>
             <div className="notification-popover-header">
@@ -303,12 +301,12 @@ export function NotificationCenter({ workspace = false }: { workspace?: boolean 
                 </Checkbox.Content>
               </Checkbox>
             </div>
-            {loading ? <div className="notification-empty">{t("notification.loading")}</div> : null}
+            {loading ? <EmptyState className="notification-empty"><Spinner size="sm" />{t("notification.loading")}</EmptyState> : null}
             {!loading && items.length === 0 ? (
-              <div className="notification-empty">
+              <EmptyState className="notification-empty">
                 <BellRing size={18} />
                 <span>{query || unreadOnly ? t("notification.noResults") : t("notification.empty")}</span>
-              </div>
+              </EmptyState>
             ) : null}
             {!loading && items.length > 0 ? (
               <ListBox

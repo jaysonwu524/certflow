@@ -1,6 +1,7 @@
 "use client";
 
-import Link from "next/link";
+import { Button, Card, Alert } from "@heroui/react";
+import Link from "@/components/ui/app-link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useTransition } from "react";
 import { RotateCw } from "lucide-react";
@@ -63,15 +64,15 @@ export function Activity({
             <Link href={root + (mine ? "?scope=mine" : "")}>{zh ? "清除筛选" : "Clear filters"}</Link>
           )}
           <Link href="/executions">{zh ? "执行详情" : "Execution log"}</Link>
-          <button disabled={pending} onClick={() => start(() => router.refresh())}>
+          <Button variant="ghost" isDisabled={pending} onPress={() => start(() => router.refresh())}>
             <RotateCw size={16} />
             {zh ? "刷新" : "Refresh"}
-          </button>
+          </Button>
         </div>
       </div>
       {!params.has("jobId") && !params.has("targetId") && <MonitorPanel data={monitor} />}
       {!params.has("incidentId") && (
-        <section className={s.panel}>
+        <Card className={s.panel}>
           <h2>
             {filtered
               ? [items[0]?.certificate, params.has("targetId") && items[0]?.site]
@@ -86,9 +87,11 @@ export function Activity({
                   : "All jobs"}
           </h2>
           {unavailable ? (
-            <p role="alert">
-              {zh ? "暂时无法读取活动，请刷新重试。" : "Activity unavailable. Refresh to retry."}
-            </p>
+            <Alert status="danger" role="alert">
+              <Alert.Content>
+                {zh ? "暂时无法读取活动，请刷新重试。" : "Activity unavailable. Refresh to retry."}
+              </Alert.Content>
+            </Alert>
           ) : !items.length ? (
             <p>{zh ? "暂无匹配的活动" : "No matching activity"}</p>
           ) : (
@@ -147,7 +150,7 @@ export function Activity({
               })}
             </>
           )}
-        </section>
+        </Card>
       )}
     </div>
   );

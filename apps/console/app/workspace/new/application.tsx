@@ -1,7 +1,21 @@
 "use client";
 
+import {
+  Link as HeroLink,
+  Button,
+  Alert,
+  Fieldset,
+  Card,
+  TextArea,
+  TextField,
+  Label,
+  ListBox,
+  Input,
+  Switch,
+} from "@heroui/react";
+import { SelectField } from "@/components/ui/select-field";
 import { useRef, useState } from "react";
-import Link from "next/link";
+import Link from "@/components/ui/app-link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, CheckCircle2, RotateCw } from "lucide-react";
 import { useLocale } from "@/components/providers/locale-provider";
@@ -124,9 +138,9 @@ export function Application({
     }
   }
   const configure = (href: string, text: string) => (
-    <a href={href} target="_blank" rel="noreferrer">
+    <HeroLink href={href} target="_blank" rel="noreferrer">
       {text} ↗
-    </a>
+    </HeroLink>
   );
   const renewal = renew
     ? zh
@@ -144,26 +158,28 @@ export function Application({
             <ArrowLeft size={16} />
             {zh ? "证书托管" : "Workspace"}
           </Link>
-          <button disabled={pending} onClick={() => router.refresh()}>
+          <Button variant="ghost" isDisabled={pending} onPress={() => router.refresh()}>
             <RotateCw size={15} />
             {zh ? "刷新账户" : "Refresh accounts"}
-          </button>
+          </Button>
         </div>
       </div>
       {unavailable && (
-        <p className={w.warn} role="alert">
-          {zh
-            ? "部分账户暂时无法读取，请刷新账户后重试。"
-            : "Some resources could not be loaded. Refresh accounts to retry."}
-        </p>
+        <Alert status="warning" className={w.warn} role="alert">
+          <Alert.Content>
+            {zh
+              ? "部分账户暂时无法读取，请刷新账户后重试。"
+              : "Some resources could not be loaded. Refresh accounts to retry."}
+          </Alert.Content>
+        </Alert>
       )}
       <div className={s.layout}>
-        <fieldset disabled={pending} className={s.stack}>
-          <section className={s.panel}>
+        <Fieldset disabled={pending} className={s.stack}>
+          <Card className={s.panel}>
             <h2>{zh ? "域名与验证" : "Domains and validation"}</h2>
-            <label>
-              {zh ? "证书域名" : "Domain names"}
-              <textarea
+            <TextField>
+              <Label>{zh ? "证书域名" : "Domain names"}</Label>
+              <TextArea
                 rows={3}
                 value={raw}
                 onChange={(e) => setRaw(e.target.value)}
@@ -171,30 +187,32 @@ export function Application({
                 spellCheck={false}
                 autoCapitalize="none"
               />
-            </label>
+            </TextField>
             <small>
               {zh
                 ? "多个域名用换行或逗号分隔。通配符只覆盖一级子域。"
                 : "Separate domains by commas or lines. Wildcards cover one subdomain level."}
             </small>
             {invalid && (
-              <p className={w.warn} role="alert">
-                {invalid}
-              </p>
+              <Alert status="warning" className={w.warn} role="alert">
+                <Alert.Content>{invalid}</Alert.Content>
+              </Alert>
             )}
             <div className={s.pair}>
               <div>
-                <label>
-                  ACME
-                  <select value={issuer?.id || ""} onChange={(e) => setAcme(e.target.value)}>
-                    <option value="">{zh ? "选择签发账户" : "Choose issuer"}</option>
-                    {issuers.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <SelectField
+                  value={issuer?.id || ""}
+                  onChange={(value) => setAcme(value)}
+                  label="ACME"
+                  placeholder={zh ? "选择签发账户" : "Choose issuer"}
+                >
+                  {issuers.map((a) => (
+                    <ListBox.Item key={a.id} id={a.id} textValue={a.name}>
+                      {a.name}
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                  ))}
+                </SelectField>
                 {configure(
                   "/acme-accounts",
                   issuers.length
@@ -207,17 +225,19 @@ export function Application({
                 )}
               </div>
               <div>
-                <label>
-                  DNS
-                  <select value={account?.id || ""} onChange={(e) => setDns(e.target.value)}>
-                    <option value="">{zh ? "选择验证账户" : "Choose DNS account"}</option>
-                    {accounts.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <SelectField
+                  value={account?.id || ""}
+                  onChange={(value) => setDns(value)}
+                  label="DNS"
+                  placeholder={zh ? "选择验证账户" : "Choose DNS account"}
+                >
+                  {accounts.map((a) => (
+                    <ListBox.Item key={a.id} id={a.id} textValue={a.name}>
+                      {a.name}
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                  ))}
+                </SelectField>
                 {configure(
                   "/dns-accounts",
                   accounts.length
@@ -261,48 +281,62 @@ export function Application({
             <Link href="/certificates?modal=create">
               {zh ? "改用手动 DNS 验证" : "Use manual DNS validation"}
             </Link>
-          </section>
-          <section className={s.panel}>
+          </Card>
+          <Card className={s.panel}>
             <h2>{zh ? "续期与密钥" : "Renewal and key"}</h2>
             <div className={s.pair}>
-              <label>
-                {zh ? "证书名称" : "Name"}
-                <input
+              <TextField>
+                <Label>{zh ? "证书名称" : "Name"}</Label>
+                <Input
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder={domains[0] || (zh ? "默认使用首个域名" : "First domain")}
                 />
-              </label>
-              <label>
-                {zh ? "密钥算法" : "Key algorithm"}
-                <select value={algorithm} onChange={(e) => setAlgorithm(e.target.value)}>
-                  <option value="ecdsa_p256">ECDSA P-256</option>
-                  <option value="rsa_2048">RSA 2048</option>
-                  <option value="rsa_4096">RSA 4096</option>
-                </select>
-              </label>
+              </TextField>
+              <SelectField
+                value={algorithm}
+                onChange={(value) => setAlgorithm(value)}
+                label={zh ? "密钥算法" : "Key algorithm"}
+              >
+                <ListBox.Item id="ecdsa_p256" textValue="ECDSA P-256">
+                  {"ECDSA P-256"}
+                  <ListBox.ItemIndicator />
+                </ListBox.Item>
+                <ListBox.Item id="rsa_2048" textValue="RSA 2048">
+                  {"RSA 2048"}
+                  <ListBox.ItemIndicator />
+                </ListBox.Item>
+                <ListBox.Item id="rsa_4096" textValue="RSA 4096">
+                  {"RSA 4096"}
+                  <ListBox.ItemIndicator />
+                </ListBox.Item>
+              </SelectField>
             </div>
             <div className={s.line}>
-              <label>
-                <input type="checkbox" checked={renew} onChange={(e) => setRenew(e.target.checked)} />
-                {zh ? "自动续期" : "Automatic renewal"}
-              </label>
+              <Switch isSelected={renew} onChange={(checked) => setRenew(checked)}>
+                <Switch.Content>
+                  <Switch.Control>
+                    <Switch.Thumb />
+                  </Switch.Control>
+                  {zh ? "自动续期" : "Automatic renewal"}
+                </Switch.Content>
+              </Switch>
               {renew && (
-                <label>
-                  {zh ? "提前" : "Lead time"}
-                  <input
+                <div className="number-input">
+                  <Label htmlFor="renewal-days">{zh ? "提前续期天数" : "Days before expiry"}</Label>
+                  <Input
+                    id="renewal-days"
                     type="number"
                     min={1}
                     max={90}
                     value={days}
                     onChange={(e) => setDays(e.target.value)}
                   />
-                  {zh ? "天" : "days"}
-                </label>
+                </div>
               )}
             </div>
-          </section>
-          <section className={s.panel}>
+          </Card>
+          <Card className={s.panel}>
             <h2>{zh ? "关联网站" : "Link sites"}</h2>
             <small>
               {zh
@@ -318,16 +352,25 @@ export function Application({
                   </small>
                   {reason(site) && <small className={w.warn}>{reason(site)}</small>}
                 </div>
-                <select
+                <SelectField
                   aria-label={site.name}
-                  value={modes[site.id] || ""}
-                  disabled={!!reason(site) && !modes[site.id]}
-                  onChange={(e) => setModes({ ...modes, [site.id]: e.target.value })}
+                  value={modes[site.id] || "skip"}
+                  isDisabled={!!reason(site) && !modes[site.id]}
+                  onChange={(value) => setModes({ ...modes, [site.id]: value === "skip" ? "" : value })}
                 >
-                  <option value="">{zh ? "不关联" : "Skip"}</option>
-                  <option value="auto">{zh ? "自动部署" : "Automatic"}</option>
-                  <option value="manual">{zh ? "手动部署" : "Manual"}</option>
-                </select>
+                  <ListBox.Item id="skip" textValue={zh ? "不关联" : "Skip"}>
+                    {zh ? "不关联" : "Skip"}
+                    <ListBox.ItemIndicator />
+                  </ListBox.Item>
+                  <ListBox.Item id="auto" textValue={zh ? "自动部署" : "Automatic"}>
+                    {zh ? "自动部署" : "Automatic"}
+                    <ListBox.ItemIndicator />
+                  </ListBox.Item>
+                  <ListBox.Item id="manual" textValue={zh ? "手动部署" : "Manual"}>
+                    {zh ? "手动部署" : "Manual"}
+                    <ListBox.ItemIndicator />
+                  </ListBox.Item>
+                </SelectField>
               </div>
             ))}
             <div className={s.tools}>
@@ -335,13 +378,13 @@ export function Application({
               {configure("/cloud-credentials", zh ? "管理云账户" : "Cloud accounts")}
             </div>
             {stale && (
-              <button onClick={() => setModes({})}>
+              <Button variant="ghost" onPress={() => setModes({})}>
                 {zh ? "已选网站有变更，清除选择" : "Sites changed. Clear selection"}
-              </button>
+              </Button>
             )}
-          </section>
-        </fieldset>
-        <aside className={s.panel}>
+          </Card>
+        </Fieldset>
+        <Card className={s.panel}>
           <h2>{zh ? "确认申请" : "Review request"}</h2>
           <div>
             <small>{zh ? "证书域名" : "Domains"}</small>
@@ -376,14 +419,14 @@ export function Application({
             </p>
           )}
           {error && (
-            <p role="alert" className={w.warn}>
-              {error}
-            </p>
+            <Alert status="warning" role="alert" className={w.warn}>
+              <Alert.Content>{error}</Alert.Content>
+            </Alert>
           )}
-          <button className={s.submit} disabled={!valid || pending} onClick={submit}>
+          <Button className={s.submit} isDisabled={!valid || pending} onPress={submit}>
             {pending ? (zh ? "提交中…" : "Submitting…") : zh ? "确认并申请" : "Confirm and request"}
-          </button>
-        </aside>
+          </Button>
+        </Card>
       </div>
     </div>
   );

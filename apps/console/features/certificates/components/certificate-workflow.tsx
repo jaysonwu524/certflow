@@ -1,8 +1,22 @@
 "use client";
 
+import { SelectField } from "@/components/ui/select-field";
+import { Expandable } from "@/components/ui/expandable";
 import { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Button } from "@heroui/react";
+import {
+  Button,
+  Form,
+  TextArea,
+  TextField,
+  Label,
+  Link as HeroLink,
+  Checkbox,
+  Alert,
+  Switch,
+  ListBox,
+  Input,
+} from "@heroui/react";
 import { Globe, RefreshCw, ShieldCheck } from "lucide-react";
 import { ResourceModal, ModalCancelButton } from "@/components/ui/resource-modal";
 import { validateDomains } from "@/lib/certificate-domains";
@@ -125,15 +139,16 @@ function RequestForm({ acmeAccounts, dnsAccounts, targets }: Props) {
         </>
       }
     >
-      <form id="request-certificate" className="flow-stack" onSubmit={submit}>
-        <label className="field">
-          <strong>{t("certificate.domains")}</strong>
-          <textarea
+      <Form id="request-certificate" className="flow-stack" onSubmit={submit}>
+        <TextField className="field" isRequired>
+          <Label>
+            <strong>{t("certificate.domains")}</strong>
+          </Label>
+          <TextArea
             rows={3}
             value={text}
             onChange={(e) => setText(e.target.value)}
             placeholder={"example.com\n*.example.com"}
-            required
           />
           <small>
             {domainError ||
@@ -141,63 +156,70 @@ function RequestForm({ acmeAccounts, dnsAccounts, targets }: Props) {
                 ? "每行一个域名。通配符不包含根域名。"
                 : "One per line. Wildcards exclude the root domain.")}
           </small>
-        </label>
+        </TextField>
         <section>
           <div className="flow-heading">
             <h2>
               {zh ? "同步到网站" : "Sync to sites"} · {sites.length}
             </h2>
-            <a href="/sites?new=1" target="_blank" rel="noreferrer">
+            <HeroLink href="/sites?new=1" target="_blank" rel="noreferrer">
               {zh ? "连接网站 ↗" : "Connect site ↗"}
-            </a>
+            </HeroLink>
           </div>
           {targets.length === 0 ? (
             <small>{zh ? "可先申请证书，之后再绑定网站。" : "You can link a site after issuance."}</small>
           ) : (
             targets.map((site) => (
-              <label className="flow-row" key={site.id}>
-                <Globe size={17} />
-                <div>
-                  <strong>{site.name}</strong>
-                  <small>
-                    {site.hostname || site.listenerId} · {site.regionId}
-                    {site.listenerBound ? (zh ? " · 已绑定证书" : " · Already linked") : null}
-                  </small>
-                </div>
-                <input
-                  type="checkbox"
-                  disabled={
-                    site.listenerBound ||
-                    (!sites.includes(site.id) &&
-                      targets.some(
-                        (other) => sites.includes(other.id) && other.listenerId === site.listenerId,
-                      ))
-                  }
-                  checked={sites.includes(site.id)}
-                  onChange={(e) =>
-                    setSites(e.target.checked ? [...sites, site.id] : sites.filter((id) => id !== site.id))
-                  }
-                />
-              </label>
+              <Checkbox
+                key={site.id}
+
+                isDisabled={
+                  site.listenerBound ||
+                  (!sites.includes(site.id) &&
+                    targets.some((other) => sites.includes(other.id) && other.listenerId === site.listenerId))
+                }
+                isSelected={sites.includes(site.id)}
+                onChange={(checked) =>
+                  setSites(checked ? [...sites, site.id] : sites.filter((id) => id !== site.id))
+                }
+              >
+                <Checkbox.Content className="flow-row">
+                  <Globe size={17} />
+                  <div>
+                    <strong>{site.name}</strong>
+                    <small>
+                      {site.hostname || site.listenerId} · {site.regionId}
+                      {site.listenerBound ? (zh ? " · 已绑定证书" : " · Already linked") : null}
+                    </small>
+                  </div>
+                  <Checkbox.Control>
+                    <Checkbox.Indicator />
+                  </Checkbox.Control>
+                </Checkbox.Content>
+              </Checkbox>
             ))
           )}
           {staleSelection ? (
-            <div role="alert" className="form-error">
-              {zh
-                ? "部分已选网站已不可用，请确认剩余网站。"
-                : "Some sites are no longer available. Review your selection."}
-              <button type="button" className="flow-link" onClick={() => setSites(sites)}>
-                {zh ? "确认" : "Confirm"}
-              </button>
-            </div>
+            <Alert status="danger" role="alert" className="form-error">
+              <Alert.Content>
+                {zh
+                  ? "部分已选网站已不可用，请确认剩余网站。"
+                  : "Some sites are no longer available. Review your selection."}
+                <Button variant="ghost" type="button" className="flow-link" onPress={() => setSites(sites)}>
+                  {zh ? "确认" : "Confirm"}
+                </Button>
+              </Alert.Content>
+            </Alert>
           ) : null}
           {uncovered.length ? (
-            <div role="alert" className="form-error">
-              {zh
-                ? "申请域名未覆盖以下网站，请补充域名或取消勾选。"
-                : "Add the missing domains or uncheck these sites. "}
-              {uncovered.map((s) => s.hostname).join(", ")}
-            </div>
+            <Alert status="danger" role="alert" className="form-error">
+              <Alert.Content>
+                {zh
+                  ? "申请域名未覆盖以下网站，请补充域名或取消勾选。"
+                  : "Add the missing domains or uncheck these sites. "}
+                {uncovered.map((s) => s.hostname).join(", ")}
+              </Alert.Content>
+            </Alert>
           ) : null}
           {sites.length > 0 ? (
             <small>
@@ -207,93 +229,119 @@ function RequestForm({ acmeAccounts, dnsAccounts, targets }: Props) {
             </small>
           ) : null}
         </section>
-        <label className="flow-row flow-policy">
-          <ShieldCheck size={19} />
-          <div>
-            <strong>{zh ? "自动续期" : "Auto-renew"}</strong>
-            <small>
-              {manual
-                ? zh
-                  ? "手动 DNS 需要人工验证，无法自动续期。"
-                  : "Manual DNS requires human verification."
-                : autoRenew
+        <Switch isDisabled={manual} isSelected={autoRenew} onChange={(checked) => setRenew(checked)}>
+          <Switch.Content className="flow-row flow-policy">
+            <ShieldCheck size={19} />
+            <div>
+              <strong>{zh ? "自动续期" : "Auto-renew"}</strong>
+              <small>
+                {manual
                   ? zh
-                    ? `每天检查，到期前 ${days} 天续签，签发后同步到所选网站。`
-                    : `Check daily, renew ${days} days before expiry and sync after issuance.`
-                  : zh
-                    ? "仅在签发后同步，需手动续签。"
-                    : "Sync after issuance only. Renew manually."}
-            </small>
-          </div>
-          <input
-            type="checkbox"
-            role="switch"
-            disabled={manual}
-            checked={autoRenew}
-            onChange={(e) => setRenew(e.target.checked)}
-          />
-        </label>
-        <details open={missing || undefined}>
-          <summary>
-            {zh ? "签发设置" : "Issuance settings"} ·{" "}
-            {acmeAccounts.find((a) => a.id === acmeAccountId)?.name || t("nav.acme")} /{" "}
-            {manual
-              ? t("certificate.validationManualShort")
-              : matches.find((a) => a.id === defaultDnsAccountId)?.name || "DNS"}
-          </summary>
+                    ? "手动 DNS 需要人工验证，无法自动续期。"
+                    : "Manual DNS requires human verification."
+                  : autoRenew
+                    ? zh
+                      ? `每天检查，到期前 ${days} 天续签，签发后同步到所选网站。`
+                      : `Check daily, renew ${days} days before expiry and sync after issuance.`
+                    : zh
+                      ? "仅在签发后同步，需手动续签。"
+                      : "Sync after issuance only. Renew manually."}
+              </small>
+            </div>
+            <Switch.Control>
+              <Switch.Thumb />
+            </Switch.Control>
+          </Switch.Content>
+        </Switch>
+        <Expandable
+          open={missing || undefined}
+          title={
+            <>
+              {zh ? "签发设置" : "Issuance settings"} ·{" "}
+              {acmeAccounts.find((a) => a.id === acmeAccountId)?.name || t("nav.acme")} /{" "}
+              {manual
+                ? t("certificate.validationManualShort")
+                : matches.find((a) => a.id === defaultDnsAccountId)?.name || "DNS"}
+            </>
+          }
+        >
           <div className="field-grid">
-            <label className="field">
-              {t("nav.acme")}
-              <select value={acmeAccountId} onChange={(e) => setAcme(e.target.value)}>
-                <option value="">{t("certificate.acmeRequired")}</option>
-                {acmeAccounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
-              <a href="/acme-accounts" target="_blank" rel="noreferrer">
-                {zh ? "配置签发账户 ↗" : "Set up ACME ↗"}
-              </a>
-            </label>
-            <label className="field">
-              {t("nav.dns")}
-              <select
-                value={manual ? "manual" : defaultDnsAccountId}
-                onChange={(e) => {
-                  setManual(e.target.value === "manual");
-                  setDNS(e.target.value);
-                }}
+            <div className="field">
+              <SelectField
+                value={acmeAccountId}
+                onChange={(value) => setAcme(value)}
+                label={t("nav.acme")}
+                placeholder={t("certificate.acmeRequired")}
               >
-                <option value="">{t("certificate.dnsRequired")}</option>
-                {matches.map((a) => (
-                  <option key={a.id} value={a.id}>
+                {acmeAccounts.map((a) => (
+                  <ListBox.Item key={a.id} id={a.id} textValue={a.name}>
                     {a.name}
-                  </option>
+                    <ListBox.ItemIndicator />
+                  </ListBox.Item>
                 ))}
-                <option value="manual">{t("certificate.validationManual")}</option>
-              </select>
-              <a href="/dns-accounts" target="_blank" rel="noreferrer">
+              </SelectField>
+              <HeroLink href="/acme-accounts" target="_blank" rel="noreferrer">
+                {zh ? "配置签发账户 ↗" : "Set up ACME ↗"}
+              </HeroLink>
+            </div>
+            <div className="field">
+              <SelectField
+                value={manual ? "manual" : defaultDnsAccountId}
+                onChange={(value) => {
+                  setManual(value === "manual");
+                  setDNS(value);
+                }}
+                label={t("nav.dns")}
+                placeholder={t("certificate.dnsRequired")}
+              >
+                {matches.map((a) => (
+                  <ListBox.Item key={a.id} id={a.id} textValue={a.name}>
+                    {a.name}
+                    <ListBox.ItemIndicator />
+                  </ListBox.Item>
+                ))}
+                <ListBox.Item id="manual" textValue={t("certificate.validationManual")}>
+                  {t("certificate.validationManual")}
+                  <ListBox.ItemIndicator />
+                </ListBox.Item>
+              </SelectField>
+              <HeroLink href="/dns-accounts" target="_blank" rel="noreferrer">
                 {zh ? "配置 DNS 账户 ↗" : "Set up DNS ↗"}
-              </a>
-            </label>
-            <label className="field">
-              {t("common.name")}
-              <input name="name" placeholder={domains[0] || "example.com"} />
-            </label>
-            <label className="field">
-              {t("certificate.keyAlgorithm")}
-              <select name="keyAlgorithm">
-                <option value="ecdsa_p256">ECDSA P-256</option>
-                <option value="ecdsa_p384">ECDSA P-384</option>
-                <option value="rsa_2048">RSA 2048</option>
-                <option value="rsa_4096">RSA 4096</option>
-              </select>
-            </label>
+              </HeroLink>
+            </div>
+            <TextField className="field" name="name">
+              <Label>{t("common.name")}</Label>
+              <Input placeholder={domains[0] || "example.com"} />
+            </TextField>
+            <div className="field">
+              <SelectField
+                name="keyAlgorithm"
+                label={t("certificate.keyAlgorithm")}
+                defaultValue="ecdsa_p256"
+              >
+                <ListBox.Item id="ecdsa_p256" textValue="ECDSA P-256">
+                  {"ECDSA P-256"}
+                  <ListBox.ItemIndicator />
+                </ListBox.Item>
+                <ListBox.Item id="ecdsa_p384" textValue="ECDSA P-384">
+                  {"ECDSA P-384"}
+                  <ListBox.ItemIndicator />
+                </ListBox.Item>
+                <ListBox.Item id="rsa_2048" textValue="RSA 2048">
+                  {"RSA 2048"}
+                  <ListBox.ItemIndicator />
+                </ListBox.Item>
+                <ListBox.Item id="rsa_4096" textValue="RSA 4096">
+                  {"RSA 4096"}
+                  <ListBox.ItemIndicator />
+                </ListBox.Item>
+              </SelectField>
+            </div>
             {autoRenew ? (
-              <label className="field">
-                {t("certificate.renewBeforeDays")}
-                <input
+              <div className="field">
+                <Label htmlFor="renewal-days">{t("certificate.renewBeforeDays")}</Label>
+                <Input
+                  id="renewal-days"
                   type="number"
                   required
                   min={1}
@@ -301,20 +349,20 @@ function RequestForm({ acmeAccounts, dnsAccounts, targets }: Props) {
                   value={days}
                   onChange={(e) => setDays(e.target.value)}
                 />
-              </label>
+              </div>
             ) : null}
           </div>
-        </details>
-        <button type="button" className="flow-link" onClick={() => router.refresh()}>
+        </Expandable>
+        <Button variant="ghost" type="button" className="flow-link" onPress={() => router.refresh()}>
           <RefreshCw size={14} />
           {zh ? "已完成配置，刷新账户和网站" : "Refresh accounts and sites"}
-        </button>
+        </Button>
         {error ? (
-          <div className="form-error" role="alert">
-            {error}
-          </div>
+          <Alert status="danger" className="form-error" role="alert">
+            <Alert.Content>{error}</Alert.Content>
+          </Alert>
         ) : null}
-      </form>
+      </Form>
     </ResourceModal>
   );
 }

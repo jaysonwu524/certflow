@@ -1,9 +1,9 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/ui/app-link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { Button, Checkbox, Dropdown, Input, Label, Tabs, TextField } from "@heroui/react";
+import { Button, Checkbox, Dropdown, Input, Label, Tabs, TextField, Alert, Card, Form } from "@heroui/react";
 import { Eye, EyeOff, KeyRound, Languages, Mail } from "lucide-react";
 import { useLocale } from "@/components/providers/locale-provider";
 import { BrandLogo } from "@/components/ui/brand-logo";
@@ -188,14 +188,14 @@ function AuthFeedback({ message, error }: { message: string; error: string }) {
   return (
     <>
       {message ? (
-        <div className="auth-message" role="status" aria-live="polite">
+        <Alert status="success" className="auth-message" role="status" aria-live="polite"><Alert.Content>
           {message}
-        </div>
+        </Alert.Content></Alert>
       ) : null}
       {error ? (
-        <div className="form-error" role="alert" aria-live="assertive">
+        <Alert status="danger" className="form-error" role="alert" aria-live="assertive"><Alert.Content>
           {error}
-        </div>
+        </Alert.Content></Alert>
       ) : null}
     </>
   );
@@ -390,7 +390,7 @@ export function LoginForm() {
   }
 
   return (
-    <section className="auth-panel" aria-labelledby="login-title">
+    <Card className="auth-panel" aria-labelledby="login-title">
       <h1 id="login-title">{t("auth.loginTitle")}</h1>
       <p>{t("auth.loginSubtitle")}</p>
       <Tabs
@@ -408,7 +408,7 @@ export function LoginForm() {
           </Tabs.List>
         </Tabs.ListContainer>
       </Tabs>
-      <form className="auth-form" onSubmit={login} noValidate>
+      <Form className="auth-form" onSubmit={login} validationBehavior="aria">
         <TextField
           className="auth-field"
           name="email"
@@ -460,11 +460,11 @@ export function LoginForm() {
         <Button type="submit" variant="primary" isDisabled={pending} aria-busy={pending}>
           <KeyRound size={16} aria-hidden="true" /> {pending ? t("auth.loggingIn") : t("auth.login")}
         </Button>
-      </form>
+      </Form>
       <div className="auth-footer">
         {t("auth.noAccount")} <Link href="/register">{t("auth.registerLink")}</Link>
       </div>
-    </section>
+    </Card>
   );
 }
 
@@ -544,10 +544,10 @@ export function RegisterForm() {
     }
   }
   return (
-    <section className="auth-panel" aria-labelledby="register-title">
+    <Card className="auth-panel" aria-labelledby="register-title">
       <h1 id="register-title">{t("auth.registerTitle")}</h1>
       <p>{t("auth.registerSubtitle")}</p>
-      <form className="auth-form" onSubmit={register} noValidate>
+      <Form className="auth-form" onSubmit={register} validationBehavior="aria">
         <TextField
           className="auth-field"
           name="email"
@@ -608,10 +608,10 @@ export function RegisterForm() {
         <Button type="submit" variant="primary" isDisabled={pending} aria-busy={pending}>
           <KeyRound size={16} aria-hidden="true" /> {pending ? t("auth.registering") : t("auth.register")}
         </Button>
-      </form>
+      </Form>
       <div className="auth-footer">
         {t("auth.hasAccount")} <Link href="/login">{t("auth.loginLink")}</Link>
       </div>
-    </section>
+    </Card>
   );
 }

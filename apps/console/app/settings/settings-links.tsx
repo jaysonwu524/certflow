@@ -1,5 +1,6 @@
 "use client";
-import Link from "next/link";
+import { Card } from "@heroui/react";
+import Link from "@/components/ui/app-link";
 import { ChevronRight, Cloud, ShieldCheck, Cable, Mail, History, Workflow, UserCircle } from "lucide-react";
 import { useLocale } from "@/components/providers/locale-provider";
 
@@ -53,7 +54,7 @@ export function SettingsLinks({ admin }: { admin: boolean }) {
   return (
     <div className="flow-stack">
       {groups.map((group) => (
-        <section key={group.title} className="flow-panel">
+        <Card key={group.title} className="flow-panel">
           <h2>{group.title}</h2>
           {group.items.map(({ href, icon: Icon, label, hint }) => (
             <Link href={href} key={href} className="flow-row">
@@ -65,7 +66,7 @@ export function SettingsLinks({ admin }: { admin: boolean }) {
               <ChevronRight size={16} />
             </Link>
           ))}
-        </section>
+        </Card>
       ))}
     </div>
   );

@@ -1,8 +1,8 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/ui/app-link";
 import { ArrowRight, CheckCircle2, Languages, Menu, ShieldCheck } from "lucide-react";
-import { Dropdown } from "@heroui/react";
+import { Dropdown, Link as HeroLink } from "@heroui/react";
 import { MarketingCapabilities } from "@/components/marketing/marketing-capabilities";
 import { MarketingConsolePreview } from "@/components/marketing/marketing-console-preview";
 import { MarketingHeroPreviewMotion, MarketingReveal } from "@/components/marketing/marketing-motion";
@@ -32,9 +32,9 @@ function MarketingHeader() {
           <BrandLogo variant="marketing" priority />
         </Link>
         <nav className="marketing-nav-links" aria-label="Product navigation">
-          <a href="#capabilities">{copy.nav.capabilities}</a>
-          <a href="#workflow">{copy.nav.workflow}</a>
-          <a href="#open-source">{copy.nav.deployment}</a>
+          <HeroLink href="#capabilities">{copy.nav.capabilities}</HeroLink>
+          <HeroLink href="#workflow">{copy.nav.workflow}</HeroLink>
+          <HeroLink href="#open-source">{copy.nav.deployment}</HeroLink>
         </nav>
         <div className="marketing-nav-actions">
           <Dropdown>
@@ -98,9 +98,9 @@ export function MarketingHome() {
               <Link className="marketing-button marketing-button-primary" href="/login">
                 {copy.nav.console} <ArrowRight size={17} />
               </Link>
-              <a className="marketing-button marketing-button-secondary" href="#workflow">
+              <HeroLink className="marketing-button marketing-button-secondary" href="#workflow">
                 {copy.hero.workflow}
-              </a>
+              </HeroLink>
             </div>
           </MarketingReveal>
           <MarketingHeroPreviewMotion>
@@ -137,9 +137,9 @@ export function MarketingHome() {
             <p className="marketing-eyebrow">{copy.workflow.eyebrow}</p>
             <h2>{copy.workflow.title}</h2>
             <p>{copy.workflow.description}</p>
-            <a className="marketing-text-link" href="#open-source">
+            <HeroLink className="marketing-text-link" href="#open-source">
               {copy.workflow.deployment} <ArrowRight size={16} />
-            </a>
+            </HeroLink>
           </div>
           <MarketingWorkflow />
         </div>
@@ -172,22 +172,20 @@ export function MarketingHome() {
             <p>{copy.openSource.description}</p>
           </div>
           <div className="marketing-open-source-actions">
-            <a
+            <HeroLink
               className="marketing-button marketing-button-secondary"
               href={repositoryUrl}
               target="_blank"
-              rel="noreferrer"
-            >
+              rel="noreferrer">
               {copy.openSource.github} <ArrowRight size={17} />
-            </a>
-            <a
+            </HeroLink>
+            <HeroLink
               className="marketing-button marketing-button-primary"
               href={quickStartUrl}
               target="_blank"
-              rel="noreferrer"
-            >
+              rel="noreferrer">
               {copy.openSource.quickStart} <ArrowRight size={17} />
-            </a>
+            </HeroLink>
           </div>
         </div>
       </section>
@@ -199,15 +197,15 @@ export function MarketingHome() {
             <span>{copy.footer.description}</span>
           </div>
           <nav aria-label="Footer navigation">
-            <a href={repositoryUrl} target="_blank" rel="noreferrer">
+            <HeroLink href={repositoryUrl} target="_blank" rel="noreferrer">
               GitHub
-            </a>
-            <a href={documentationUrl} target="_blank" rel="noreferrer">
+            </HeroLink>
+            <HeroLink href={documentationUrl} target="_blank" rel="noreferrer">
               {copy.footer.docs}
-            </a>
-            <a href={licenseUrl} target="_blank" rel="noreferrer">
+            </HeroLink>
+            <HeroLink href={licenseUrl} target="_blank" rel="noreferrer">
               {copy.footer.license}
-            </a>
+            </HeroLink>
           </nav>
         </div>
       </footer>

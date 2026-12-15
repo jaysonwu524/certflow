@@ -1,6 +1,6 @@
 "use client";
 
-import { Button } from "@heroui/react";
+import { Button, EmptyState } from "@heroui/react";
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -30,7 +30,7 @@ export function ResourceEmptyState({
   size = "default",
 }: ResourceEmptyStateProps) {
   return (
-    <section
+    <EmptyState
       className={`resource-empty-state resource-empty-state-${variant} resource-empty-state-${size}`}
       role={variant === "error" ? "alert" : "status"}
     >
@@ -49,11 +49,17 @@ export function ResourceEmptyState({
           </div>
         ) : null}
       </div>
-    </section>
+    </EmptyState>
   );
 }
 
-function EmptyStateAction({ action, variant }: { action: ResourceEmptyStateAction; variant: "primary" | "secondary" }) {
+function EmptyStateAction({
+  action,
+  variant,
+}: {
+  action: ResourceEmptyStateAction;
+  variant: "primary" | "secondary";
+}) {
   const Icon = action.icon;
   return (
     <Button variant={variant} onPress={action.onPress}>

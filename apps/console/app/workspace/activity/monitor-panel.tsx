@@ -1,6 +1,8 @@
 "use client";
 
-import Link from "next/link";
+import { Alert, Card } from "@heroui/react";
+import { Expandable } from "@/components/ui/expandable";
+import Link from "@/components/ui/app-link";
 import { useSearchParams } from "next/navigation";
 import { useLocale } from "@/components/providers/locale-provider";
 import type { Monitoring } from "@/lib/api";
@@ -14,7 +16,12 @@ export function MonitorPanel({ data }: { data: Monitoring | null }) {
   const zh = locale === "zh-CN";
   const params = useSearchParams();
   const detail = params.has("incidentId");
-  if (!data) return <p role="alert">{zh ? "暂时无法读取监测记录。" : "Monitoring unavailable."}</p>;
+  if (!data)
+    return (
+      <Alert status="danger" role="alert">
+        <Alert.Content>{zh ? "暂时无法读取监测记录。" : "Monitoring unavailable."}</Alert.Content>
+      </Alert>
+    );
   const system = data.stages && !params.has("certificateId") && !detail;
   if (!data.incidents.length && !system && !detail) return null;
   const time = (stamp: string | null) => formatDateTime(stamp, locale, zh ? "尚无记录" : "No record");
@@ -58,7 +65,7 @@ export function MonitorPanel({ data }: { data: Monitoring | null }) {
     );
   }
   return (
-    <section className={s.panel}>
+    <Card className={s.panel}>
       <div className={s.line}>
         <h2>{detail ? (zh ? "告警详情" : "Incident") : zh ? "自动化监测" : "Automation health"}</h2>
         {system && <small>{zh ? "外部监测未确认" : "External monitoring unconfirmed"}</small>}
@@ -66,10 +73,14 @@ export function MonitorPanel({ data }: { data: Monitoring | null }) {
       {detail && !data.incidents.length && <p>{zh ? "未找到可查看的告警。" : "Incident unavailable."}</p>}
       {open.map(incident)}
       {system && (
-        <details open={open.some((i) => i.kind === "scan" || i.kind === "worker")}>
-          <summary>
-            {zh ? "控制面心跳" : "Service heartbeat"} · {time(data.heartbeat)}
-          </summary>
+        <Expandable
+          open={open.some((i) => i.kind === "scan" || i.kind === "worker")}
+          title={
+            <>
+              {zh ? "控制面心跳" : "Service heartbeat"} · {time(data.heartbeat)}
+            </>
+          }
+        >
           <small>
             {zh ? "最近领取检查" : "Worker poll"} · {time(data.worker)}　{zh ? "有效租约" : "Active leases"} ·{" "}
             {data.leased}　{zh ? "最长排队" : "Oldest due"} · {Math.floor(data.oldestDueSeconds)}s
@@ -96,18 +107,21 @@ export function MonitorPanel({ data }: { data: Monitoring | null }) {
               </div>
             ))}
           </div>
-        </details>
+        </Expandable>
       )}
       {detail
         ? closed.map(incident)
         : closed.length > 0 && (
-            <details>
-              <summary>
-                {zh ? "已关闭的告警" : "Closed incidents"} · {closed.length}
-              </summary>
+            <Expandable
+              title={
+                <>
+                  {zh ? "已关闭的告警" : "Closed incidents"} · {closed.length}
+                </>
+              }
+            >
               {closed.map(incident)}
-            </details>
+            </Expandable>
           )}
-    </section>
+    </Card>
   );
 }

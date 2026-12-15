@@ -1,8 +1,10 @@
 "use client";
 
+import { SelectField } from "@/components/ui/select-field";
+import { Expandable } from "@/components/ui/expandable";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Button } from "@heroui/react";
+import { Button, Alert, ListBox } from "@heroui/react";
 import { useLocale } from "@/components/providers/locale-provider";
 import { ModalCancelButton, ResourceModal } from "@/components/ui/resource-modal";
 import type { CheckLayer, WorkspaceCertificate, WorkspaceSite } from "@/lib/api";
@@ -42,8 +44,7 @@ function Layer({ label, layer }: { label: string; layer: CheckLayer }) {
   );
   if (!layer.addresses?.length) return <p>{summary}</p>;
   return (
-    <details open={layer.status === "partial" || layer.status === "invalid"}>
-      <summary>{summary}</summary>
+    <Expandable open={layer.status === "partial" || layer.status === "invalid"} title={summary}>
       {layer.total > 32 && <p>{zh ? "仅检查前 32 个地址。" : "Limited to the first 32 addresses."}</p>}
       {layer.addresses.map((a, index) => (
         <div className={s.address} key={index}>
@@ -55,7 +56,7 @@ function Layer({ label, layer }: { label: string; layer: CheckLayer }) {
           {a.fingerprint && <code title={a.fingerprint}>{a.fingerprint.slice(0, 12)}…</code>}
         </div>
       ))}
-    </details>
+    </Expandable>
   );
 }
 
@@ -130,27 +131,33 @@ export function SiteCheckPanel({ cert, site }: { cert: WorkspaceCertificate; sit
       {cert.canManage && cert.notAfter && !site.paused && (
         <div className={s.tools}>
           {plan && (
-            <button className={s.action} disabled={pending || plan.pending} onClick={() => send(false)}>
+            <Button
+              variant="ghost"
+              className={s.action}
+              isDisabled={pending || plan.pending}
+              onPress={() => send(false)}
+            >
               {zh ? "重新验证" : "Verify again"}
-            </button>
+            </Button>
           )}
-          <button
+          <Button
+            variant="ghost"
             className={s.action}
-            disabled={pending}
-            onClick={() => {
+            isDisabled={pending}
+            onPress={() => {
               setMode(plan?.mode || "unknown");
               setError("");
               setOpen(true);
             }}
           >
             {settings}
-          </button>
+          </Button>
         </div>
       )}
       {!open && error && (
-        <p className={w.warn} role="alert">
-          {error}
-        </p>
+        <Alert status="warning" className={w.warn} role="alert">
+          <Alert.Content>{error}</Alert.Content>
+        </Alert>
       )}
       <ResourceModal
         size="compact"
@@ -177,20 +184,41 @@ export function SiteCheckPanel({ cert, site }: { cert: WorkspaceCertificate; sit
               ? "只读核对默认绑定、ALB 直连与公网 HTTPS。立即检查，之后每 6 小时及部署后复查。不会更换证书。"
               : "Read the default binding and check origin and public HTTPS now, after deployment and every six hours. No certificate changes."}
           </p>
-          <label>
-            {zh ? "公网证书策略" : "Public certificate policy"}
-            <select value={mode} onChange={(e) => setMode(e.target.value)}>
-              <option value="unknown">{zh ? "未知，仅展示指纹差异" : "Unknown · show differences"}</option>
-              <option value="direct">
-                {zh ? "直连，要求指纹一致" : "Direct · require same fingerprint"}
-              </option>
-              <option value="independent">
-                {zh ? "CDN 或代理，允许独立证书" : "CDN or proxy · allow separate certificate"}
-              </option>
-              {plan && <option value="off">{zh ? "关闭分层验证" : "Disable verification"}</option>}
-            </select>
-          </label>
-          {error && <p role="alert">{error}</p>}
+          <SelectField
+            value={mode}
+            onChange={(value) => setMode(value)}
+            label={zh ? "公网证书策略" : "Public certificate policy"}
+          >
+            <ListBox.Item id="unknown" textValue={zh ? "未知，仅展示指纹差异" : "Unknown · show differences"}>
+              {zh ? "未知，仅展示指纹差异" : "Unknown · show differences"}
+              <ListBox.ItemIndicator />
+            </ListBox.Item>
+            <ListBox.Item
+              id="direct"
+              textValue={zh ? "直连，要求指纹一致" : "Direct · require same fingerprint"}
+            >
+              {zh ? "直连，要求指纹一致" : "Direct · require same fingerprint"}
+              <ListBox.ItemIndicator />
+            </ListBox.Item>
+            <ListBox.Item
+              id="independent"
+              textValue={zh ? "CDN 或代理，允许独立证书" : "CDN or proxy · allow separate certificate"}
+            >
+              {zh ? "CDN 或代理，允许独立证书" : "CDN or proxy · allow separate certificate"}
+              <ListBox.ItemIndicator />
+            </ListBox.Item>
+            {plan && (
+              <ListBox.Item id="off" textValue={zh ? "关闭分层验证" : "Disable verification"}>
+                {zh ? "关闭分层验证" : "Disable verification"}
+                <ListBox.ItemIndicator />
+              </ListBox.Item>
+            )}
+          </SelectField>
+          {error && (
+            <Alert status="danger" role="alert">
+              <Alert.Content>{error}</Alert.Content>
+            </Alert>
+          )}
         </div>
       </ResourceModal>
     </div>

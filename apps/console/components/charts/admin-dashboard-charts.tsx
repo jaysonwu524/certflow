@@ -1,5 +1,6 @@
 "use client";
 
+import { Card } from "@heroui/react";
 import * as echarts from "echarts";
 import type { EChartsOption } from "echarts";
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
@@ -239,7 +240,7 @@ export function AdminDashboardCharts({ dashboard }: { dashboard: AdminDashboard 
 
   return (
     <section className="admin-dashboard-chart-grid" aria-label={t("admin.systemTrendHealth")}>
-      <article className="panel admin-dashboard-trend">
+      <Card className="panel admin-dashboard-trend">
         <div className="panel-header">
           <div>
             <h2>{t("admin.executionTrend")}</h2>
@@ -247,8 +248,8 @@ export function AdminDashboardCharts({ dashboard }: { dashboard: AdminDashboard 
           </div>
         </div>
         <Chart label={t("admin.executionTrendChart")} option={trendOption} ready={ready} />
-      </article>
-      <article className="panel">
+      </Card>
+      <Card className="panel">
         <div className="panel-header">
           <div>
             <h2>{t("dashboard.expiryDistribution")}</h2>
@@ -256,8 +257,8 @@ export function AdminDashboardCharts({ dashboard }: { dashboard: AdminDashboard 
           </div>
         </div>
         <Chart label={t("dashboard.expiryDistribution")} option={expiryOption} ready={ready} />
-      </article>
-      <article className="panel">
+      </Card>
+      <Card className="panel">
         <div className="panel-header">
           <div>
             <h2>{t("dashboard.automationHealth")}</h2>
@@ -265,7 +266,7 @@ export function AdminDashboardCharts({ dashboard }: { dashboard: AdminDashboard 
           </div>
         </div>
         <Chart label={t("dashboard.automationHealth")} option={automationOption} ready={ready} />
-      </article>
+      </Card>
     </section>
   );
 }

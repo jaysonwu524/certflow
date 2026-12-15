@@ -1,6 +1,19 @@
 "use client";
 
-import Link from "next/link";
+import {
+  Form,
+  Input,
+  Kbd,
+  Alert,
+  Button,
+  Card,
+  Chip,
+  EmptyState,
+  Pagination,
+  ProgressBar,
+  Spinner,
+} from "@heroui/react";
+import Link from "@/components/ui/app-link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useTransition } from "react";
 import {
@@ -86,7 +99,7 @@ function SearchBox() {
     start(() => router.replace(href({ q, page: "", selected: "", site: "" }), { scroll: false }));
   }
   return (
-    <form
+    <Form
       className={styles.search}
       role="search"
       onSubmit={(event) => {
@@ -95,7 +108,7 @@ function SearchBox() {
       }}
     >
       <Search size={17} />
-      <input
+      <Input
         type="search"
         ref={input}
         aria-label={label}
@@ -110,8 +123,8 @@ function SearchBox() {
           timer.current = setTimeout(search, 300);
         }}
       />
-      {pending ? <RotateCw size={14} /> : <kbd>/</kbd>}
-    </form>
+      {pending ? <Spinner size="sm" /> : <Kbd>/</Kbd>}
+    </Form>
   );
 }
 
@@ -129,12 +142,16 @@ export function Workspace({ snapshot, admin }: { snapshot: WorkspaceSnapshot | n
   const title = zh ? "证书托管" : "Certificate workspace";
   if (!snapshot)
     return (
-      <div className={styles.empty} role="alert">
-        <h1>{title}</h1>
-        <p>{zh ? "暂时无法读取证书，请重试。" : "Unable to load certificates."}</p>
-        <button onClick={() => router.refresh()}>{zh ? "重试" : "Retry"}</button> ·{" "}
-        <Link href="/certificates">{zh ? "旧版证书列表" : "Classic certificates"}</Link>
-      </div>
+      <Alert status="danger" className={styles.empty} role="alert">
+        <Alert.Content>
+          <h1>{title}</h1>
+          <p>{zh ? "暂时无法读取证书，请重试。" : "Unable to load certificates."}</p>
+          <Button variant="ghost" onPress={() => router.refresh()}>
+            {zh ? "重试" : "Retry"}
+          </Button>{" "}
+          · <Link href="/certificates">{zh ? "旧版证书列表" : "Classic certificates"}</Link>
+        </Alert.Content>
+      </Alert>
     );
   const { data, counts, page, pageSize } = snapshot;
   const now = Date.parse(snapshot.asOf);
@@ -159,14 +176,15 @@ export function Workspace({ snapshot, admin }: { snapshot: WorkspaceSnapshot | n
           <Link href={current ? "/certificates?selected=" + current.id + "&mode=view" : "/dashboard"}>
             {zh ? "返回旧版" : "Classic"}
           </Link>
-          <button
-            disabled={pending}
-            title={zh ? "刷新工作台" : "Refresh workspace"}
+          <Button
+            variant="ghost"
+            isDisabled={pending}
+
             aria-label={zh ? "刷新工作台" : "Refresh workspace"}
-            onClick={() => start(() => router.refresh())}
+            onPress={() => start(() => router.refresh())}
           >
             <RotateCw size={17} />
-          </button>
+          </Button>
           <Link href="/workspace/takeover">{zh ? "接管证书" : "Take over"}</Link>
           <Link className={styles.primary} href="/workspace/new">
             <Plus size={17} />
@@ -175,7 +193,7 @@ export function Workspace({ snapshot, admin }: { snapshot: WorkspaceSnapshot | n
         </div>
       </div>
       <div className={styles.grid}>
-        <section className={styles.library} aria-label={zh ? "证书列表" : "Certificate list"}>
+        <Card className={styles.library} aria-label={zh ? "证书列表" : "Certificate list"}>
           <SearchBox />
           <nav className={styles.tabs} aria-label={zh ? "筛选证书" : "Filter certificates"}>
             {tabs.map(([key, label]) => (
@@ -216,7 +234,7 @@ export function Workspace({ snapshot, admin }: { snapshot: WorkspaceSnapshot | n
               </Link>
             ))}
             {!data.length && (
-              <div className={styles.empty}>
+              <EmptyState className={styles.empty}>
                 {filter === "all" && !params.get("q") ? (
                   <Link href="/workspace/new">
                     {zh ? "申请第一张证书" : "Request your first certificate"}
@@ -227,11 +245,11 @@ export function Workspace({ snapshot, admin }: { snapshot: WorkspaceSnapshot | n
                     <Link href={clear}>{zh ? "清除筛选" : "Clear filters"}</Link>
                   </>
                 )}
-              </div>
+              </EmptyState>
             )}
           </div>
           {pages > 1 && (
-            <div className={styles.pages}>
+            <Pagination className={styles.pages} aria-label={zh ? "证书分页" : "Certificate pages"}>
               {page > 1 ? (
                 <Link
                   aria-label={zh ? "上一页" : "Previous"}
@@ -242,9 +260,9 @@ export function Workspace({ snapshot, admin }: { snapshot: WorkspaceSnapshot | n
               ) : (
                 <span />
               )}
-              <span>
+              <Pagination.Summary>
                 {page} / {pages}
-              </span>
+              </Pagination.Summary>
               {page < pages ? (
                 <Link aria-label={zh ? "下一页" : "Next"} href={href({ ...reset, page: String(page + 1) })}>
                   <ChevronRight size={17} />
@@ -252,7 +270,7 @@ export function Workspace({ snapshot, admin }: { snapshot: WorkspaceSnapshot | n
               ) : (
                 <span />
               )}
-            </div>
+            </Pagination>
           )}
           <Link
             href={mine ? "/workspace/activity?scope=mine" : "/workspace/activity"}
@@ -261,7 +279,7 @@ export function Workspace({ snapshot, admin }: { snapshot: WorkspaceSnapshot | n
             <History size={16} />
             {zh ? "查看所有活动" : "All activity"}
           </Link>
-        </section>
+        </Card>
         <section className={styles.detail} aria-live="polite">
           {selected && (
             <Link className={styles.back} href={back}>
@@ -272,7 +290,7 @@ export function Workspace({ snapshot, admin }: { snapshot: WorkspaceSnapshot | n
           {current ? (
             <Detail key={current.id} cert={current} now={now} />
           ) : (
-            <div className={styles.empty}>
+            <EmptyState className={styles.empty}>
               {selected ? (
                 <>
                   <p>{zh ? "当前结果中找不到该证书" : "Certificate unavailable in these results"}</p>
@@ -283,7 +301,7 @@ export function Workspace({ snapshot, admin }: { snapshot: WorkspaceSnapshot | n
               ) : (
                 "No certificate selected"
               )}
-            </div>
+            </EmptyState>
           )}
         </section>
       </div>
@@ -302,13 +320,13 @@ function Detail({ cert: c, now }: { cert: WorkspaceCertificate; now: number }) {
   const status = end && end <= now && c.status === "issued" ? "expired" : c.status;
   return (
     <>
-      <article className={styles.cert}>
+      <Card className={styles.cert}>
         <div className={styles.info}>
           <div className={styles.identity}>
             <h2>{c.name}</h2>
-            <span className={status === "issued" ? styles.ok : styles.warn}>
+            <Chip size="sm" color={status === "issued" ? "success" : "warning"}>
               {t(("status." + status) as TranslationKey)}
-            </span>
+            </Chip>
           </div>
           <p className={styles.domains}>
             {[...c.domains, c.keyAlgorithm.toUpperCase().replace("_", " ")].join("　·　")}
@@ -333,11 +351,15 @@ function Detail({ cert: c, now }: { cert: WorkspaceCertificate; now: number }) {
                   {Math.ceil((end - begin) / day)} {zh ? "天" : "days total"}
                 </span>
               </div>
-              <progress
+              <ProgressBar
                 aria-label={zh ? "有效期已过比例" : "Validity elapsed"}
-                max={end - begin}
+                maxValue={end - begin}
                 value={Math.max(0, Math.min(now - begin, end - begin))}
-              />
+              >
+                <ProgressBar.Track>
+                  <ProgressBar.Fill />
+                </ProgressBar.Track>
+              </ProgressBar>
               <div>
                 <span>
                   {formatDate(c.notBefore, locale)} {zh ? "生效" : "start"}
@@ -389,8 +411,8 @@ function Detail({ cert: c, now }: { cert: WorkspaceCertificate; now: number }) {
             </Link>
           </div>
         </div>
-      </article>
-      <article className={styles.sites}>
+      </Card>
+      <Card className={styles.sites}>
         <div className={styles.sitesTitle}>
           <h2>
             {zh ? "关联网站" : "Linked sites"} <span>{c.sites.length}</span>
@@ -404,9 +426,9 @@ function Detail({ cert: c, now }: { cert: WorkspaceCertificate; now: number }) {
           </div>
         </div>
         {!c.sites.length && (
-          <div className={styles.empty}>
+          <EmptyState className={styles.empty}>
             <p>{zh ? "尚未关联网站" : "No sites linked"}</p>
-          </div>
+          </EmptyState>
         )}
         {c.sites.map((s) => (
           <Site
@@ -417,7 +439,7 @@ function Detail({ cert: c, now }: { cert: WorkspaceCertificate; now: number }) {
             href={href({ selected: c.id, site: params.get("site") === s.id ? "" : s.id })}
           />
         ))}
-      </article>
+      </Card>
       <div className={styles.links}>
         <Link href={"/workspace/activity?certificateId=" + c.id}>
           {zh ? "证书活动" : "Certificate activity"}

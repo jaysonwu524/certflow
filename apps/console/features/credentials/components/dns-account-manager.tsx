@@ -2,19 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import {
-  Button,
-  Checkbox,
-  Input,
-  Label,
-  ListBox,
-  Modal,
-  Select,
-  Surface,
-  Table,
-  TextArea,
-  TextField,
-} from "@heroui/react";
+import { Spinner, Button, Checkbox, Input, Label, ListBox, Modal, Select, Surface, Table, TextArea, TextField, Alert, Form } from "@heroui/react";
 import { Cable, CheckCheck, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
 import type { CloudCredential, DNSAccount } from "@/lib/api";
 import { ApiError } from "@/lib/api-error";
@@ -183,15 +171,15 @@ export function DNSAccountManager({
         </div></div>
       </div>
       {unavailable ? (
-        <div className="api-warning" role="alert">
+        <Alert status="warning" className="api-warning" role="alert"><Alert.Content>
           <span>{t("common.apiUnavailable")}</span>
           <Button variant="tertiary" size="sm" onPress={() => router.refresh()}>{t("common.retry")}</Button>
-        </div>
+        </Alert.Content></Alert>
       ) : null}
       {error && !formTarget && !deleteTarget ? (
-        <div className="form-error" role="alert">
+        <Alert status="danger" className="form-error" role="alert"><Alert.Content>
           {error}
-        </div>
+        </Alert.Content></Alert>
       ) : null}
       <Table className="table-pinned-columns">
         <Table.ScrollContainer>
@@ -399,8 +387,7 @@ function DNSAccountFormModal({
   }
 
   return (
-    <Modal isOpen={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <Modal.Backdrop>
+    <Modal.Backdrop isOpen={isOpen} onOpenChange={(open) => !open && onClose()}>
         <Modal.Container placement="auto" scroll="inside" size="lg">
           <Modal.Dialog>
             <Modal.CloseTrigger aria-label={t("dns.close")} />
@@ -415,7 +402,7 @@ function DNSAccountFormModal({
             </Modal.Header>
             <Modal.Body className="p-6">
               <Surface variant="default">
-                <form id="dns-account-form" className="flex flex-col gap-4" onSubmit={submit}>
+                <Form id="dns-account-form" className="flex flex-col gap-4" onSubmit={submit}>
                   <TextField className="w-full" name="name" defaultValue={account?.name ?? ""} isRequired>
                     <Label>{t("common.name")}</Label>
                     <Input placeholder={t("dns.namePlaceholder")} autoComplete="off" />
@@ -454,7 +441,7 @@ function DNSAccountFormModal({
                       {t("dns.allowedZones")}
                     </span>
                     <div className="zone-picker" role="group" aria-labelledby="dns-allowed-zones-label">
-                      {loading ? <span className="field-help">{t("dns.loadingZones")}</span> : null}
+                      {loading ? <span className="field-help" role="status"><Spinner size="sm" />{t("dns.loadingZones")}</span> : null}
                       {!loading && !zoneError && !credentialId ? (
                         <span className="field-help">{t("dns.selectCredentialHint")}</span>
                       ) : null}
@@ -489,9 +476,9 @@ function DNSAccountFormModal({
                       ))}
                     </div>
                     {zoneError ? (
-                      <span className="field-help zone-error" role="alert">
+                      <Alert className="field-help zone-error" status="danger" role="alert"><Alert.Content>
                         {zoneError}
-                      </span>
+                      </Alert.Content></Alert>
                     ) : (
                       <>
                         <span className="field-help">
@@ -503,11 +490,11 @@ function DNSAccountFormModal({
                     )}
                   </div>
                   {error ? (
-                    <div className="form-error" role="alert">
+                    <Alert status="danger" className="form-error" role="alert"><Alert.Content>
                       {error}
-                    </div>
+                    </Alert.Content></Alert>
                   ) : null}
-                </form>
+                </Form>
               </Surface>
             </Modal.Body>
             <Modal.Footer>
@@ -521,7 +508,6 @@ function DNSAccountFormModal({
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>
-    </Modal>
   );
 }
 
@@ -540,8 +526,7 @@ function DeleteDNSAccountModal({
 }) {
   const { t } = useLocale();
   return (
-    <Modal isOpen={Boolean(account)} onOpenChange={(open) => !open && onClose()}>
-      <Modal.Backdrop>
+    <Modal.Backdrop isOpen={Boolean(account)} onOpenChange={(open) => !open && onClose()}>
         <Modal.Container placement="auto">
           <Modal.Dialog>
             <Modal.CloseTrigger aria-label={t("dns.close")} />
@@ -555,9 +540,9 @@ function DeleteDNSAccountModal({
             <Modal.Body className="p-6">
               <p className="text-sm leading-5 text-muted">{t("dns.deleteHint")}</p>
               {error ? (
-                <div className="form-error mt-4" role="alert">
+                <Alert status="danger" className="form-error mt-4" role="alert"><Alert.Content>
                   {error}
-                </div>
+                </Alert.Content></Alert>
               ) : null}
             </Modal.Body>
             <Modal.Footer>
@@ -571,7 +556,6 @@ function DeleteDNSAccountModal({
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>
-    </Modal>
   );
 }
 
@@ -586,8 +570,7 @@ function DNSAccountDetailsModal({
 }) {
   const { t,locale } = useLocale();
   return (
-    <Modal isOpen={Boolean(account)} onOpenChange={(open) => !open && onClose()}>
-      <Modal.Backdrop>
+    <Modal.Backdrop isOpen={Boolean(account)} onOpenChange={(open) => !open && onClose()}>
         <Modal.Container placement="auto" scroll="inside" size="lg">
           <Modal.Dialog>
             <Modal.CloseTrigger aria-label={t("dns.close")} />
@@ -662,7 +645,6 @@ function DNSAccountDetailsModal({
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>
-    </Modal>
   );
 }
 

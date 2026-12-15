@@ -1,10 +1,23 @@
 "use client";
 
-import Link from "next/link";
+import { SelectField } from "@/components/ui/select-field";
+import { Expandable } from "@/components/ui/expandable";
+import Link from "@/components/ui/app-link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ArrowLeft, RotateCw } from "lucide-react";
-import { Button } from "@heroui/react";
+import {
+  Button,
+  ListBox,
+  Alert,
+  Fieldset,
+  Card,
+  Input,
+  Checkbox,
+  TextField,
+  Label,
+  Switch,
+} from "@heroui/react";
 import { useLocale } from "@/components/providers/locale-provider";
 import { ResourceModal, ModalCancelButton } from "@/components/ui/resource-modal";
 import type { DiscoveredListener, LegacyBinding, TakeoverPlan } from "@/lib/api";
@@ -197,9 +210,10 @@ export function Takeover({ accounts, issuers, dns, plans, legacy, unavailable }:
   }
   const options = (items: Choice[]) =>
     items.map((item) => (
-      <option key={item.id} value={item.id}>
+      <ListBox.Item key={item.id} id={item.id} textValue={item.name || item.id}>
         {item.name || item.id}
-      </option>
+        <ListBox.ItemIndicator />
+      </ListBox.Item>
     ));
   const impact = (action: string) =>
     ({
@@ -217,9 +231,9 @@ export function Takeover({ accounts, issuers, dns, plans, legacy, unavailable }:
         : "Link the matching managed version and verify it without uploading or switching.",
     })[action];
   const alert = error && (
-    <p role="alert" className={w.warn}>
-      {error}
-    </p>
+    <Alert status="warning" role="alert" className={w.warn}>
+      <Alert.Content>{error}</Alert.Content>
+    </Alert>
   );
   return (
     <div className={w.workspace}>
@@ -230,54 +244,55 @@ export function Takeover({ accounts, issuers, dns, plans, legacy, unavailable }:
             <ArrowLeft size={16} />
             {zh ? "证书托管" : "Workspace"}
           </Link>
-          <button disabled={pending} onClick={() => router.refresh()}>
+          <Button variant="ghost" isDisabled={pending} onPress={() => router.refresh()}>
             <RotateCw size={16} />
             {zh ? "刷新计划" : "Refresh plans"}
-          </button>
+          </Button>
         </div>
       </div>
       {unavailable && (
-        <p role="alert" className={w.warn}>
-          {zh
-            ? "部分账户或计划暂时不可用，请刷新重试。"
-            : "Some accounts or plans could not be loaded. Refresh to retry."}
-        </p>
+        <Alert status="warning" role="alert" className={w.warn}>
+          <Alert.Content>
+            {zh
+              ? "部分账户或计划暂时不可用，请刷新重试。"
+              : "Some accounts or plans could not be loaded. Refresh to retry."}
+          </Alert.Content>
+        </Alert>
       )}
       <div className={s.layout}>
-        <fieldset className={s.stack} disabled={pending}>
-          <section className={s.panel}>
+        <Fieldset className={s.stack} disabled={pending}>
+          <Card className={s.panel}>
             <h2>{zh ? "选择 ALB 监听器" : "Select ALB listeners"}</h2>
             <div className={s.pair}>
-              <label>
-                {zh ? "阿里云账户" : "Aliyun account"}
-                <select value={credential} onChange={(e) => selectAccount(e.target.value)}>
-                  <option value="">{zh ? "选择已验证账户" : "Select verified account"}</option>
-                  {options(accounts)}
-                </select>
-              </label>
-              <label>
-                {zh ? "地域" : "Region"}
-                <select
-                  disabled={!regions.length}
-                  value={region}
-                  onChange={(e) => {
-                    clear();
-                    setInventory(undefined);
-                    setRegion(e.target.value);
-                  }}
-                >
-                  <option value="">{zh ? "选择地域" : "Choose region"}</option>
-                  {options(regions)}
-                </select>
-              </label>
+              <SelectField
+                value={credential}
+                onChange={(value) => selectAccount(value)}
+                label={zh ? "阿里云账户" : "Aliyun account"}
+                placeholder={zh ? "选择已验证账户" : "Select verified account"}
+              >
+                {options(accounts)}
+              </SelectField>
+              <SelectField
+                isDisabled={!regions.length}
+                value={region}
+                onChange={(value) => {
+                  clear();
+                  setInventory(undefined);
+                  setRegion(value);
+                }}
+                label={zh ? "地域" : "Region"}
+                placeholder={zh ? "选择地域" : "Choose region"}
+              >
+                {options(regions)}
+              </SelectField>
             </div>
             <div className={v.bar}>
               <Link href="/cloud-credentials" target="_blank">
                 {zh ? "管理云账户" : "Cloud accounts"} ↗
               </Link>
-              <button className={s.submit} disabled={!region} onClick={discover}>
+              <Button className={s.submit} isDisabled={!region} onPress={discover}>
                 {zh ? "读取监听器" : "Find listeners"}
-              </button>
+              </Button>
             </div>
             {inventory && (
               <>
@@ -285,19 +300,21 @@ export function Takeover({ accounts, issuers, dns, plans, legacy, unavailable }:
                   {zh ? "上次完整读取" : "Last complete inventory"} · {stamp(inventory.at)}
                 </small>
                 {!inventory.complete && (
-                  <p role="alert" className={w.warn}>
-                    {zh
-                      ? "本次读取不完整。以下为上次快照，暂不能接管。"
-                      : "Incomplete scan. Showing a previous snapshot. Takeover is disabled."}
-                    {inventory.failedRead && (
-                      <small>
-                        {zh ? "检查读取权限或稍后重试" : "Check permissions or retry later"} ·{" "}
-                        {inventory.failedRead}
-                      </small>
-                    )}
-                  </p>
+                  <Alert status="warning" role="alert" className={w.warn}>
+                    <Alert.Content>
+                      {zh
+                        ? "本次读取不完整。以下为上次快照，暂不能接管。"
+                        : "Incomplete scan. Showing a previous snapshot. Takeover is disabled."}
+                      {inventory.failedRead && (
+                        <small>
+                          {zh ? "检查读取权限或稍后重试" : "Check permissions or retry later"} ·{" "}
+                          {inventory.failedRead}
+                        </small>
+                      )}
+                    </Alert.Content>
+                  </Alert>
                 )}
-                <input
+                <Input
                   type="search"
                   aria-label={zh ? "筛选监听器" : "Filter listeners"}
                   placeholder={zh ? "搜索 ALB 名称或监听器 ID" : "Search ALB names or listener IDs"}
@@ -310,25 +327,26 @@ export function Takeover({ accounts, issuers, dns, plans, legacy, unavailable }:
                   )}
                   {filtered.map((item) => (
                     <div className={s.line} key={item.id}>
-                      <label>
-                        <input
-                          type="checkbox"
-                          disabled={!inventory.complete || !!item.missing}
-                          checked={selected.includes(item.id)}
-                          onChange={(e) => {
-                            setEvidence(undefined);
-                            setSelected(
-                              e.target.checked
-                                ? [...selected, item.id]
-                                : selected.filter((id) => id !== item.id),
-                            );
-                            setError("");
-                          }}
-                        />
-                        <span>
-                          {item.name || item.balancer} · {item.protocol} {item.port}
-                        </span>
-                      </label>
+                      <Checkbox
+                        isDisabled={!inventory.complete || !!item.missing}
+                        isSelected={selected.includes(item.id)}
+                        onChange={(checked) => {
+                          setEvidence(undefined);
+                          setSelected(
+                            checked ? [...selected, item.id] : selected.filter((id) => id !== item.id),
+                          );
+                          setError("");
+                        }}
+                      >
+                        <Checkbox.Content>
+                          <Checkbox.Control>
+                            <Checkbox.Indicator />
+                          </Checkbox.Control>
+                          <span>
+                            {item.name || item.balancer} · {item.protocol} {item.port}
+                          </span>
+                        </Checkbox.Content>
+                      </Checkbox>
                       <small>
                         {item.id} ·{" "}
                         {item.missing
@@ -348,18 +366,18 @@ export function Takeover({ accounts, issuers, dns, plans, legacy, unavailable }:
                     </div>
                   ))}
                 </div>
-                <button
+                <Button
                   className={s.submit}
-                  disabled={!selected.length || !inventory.complete}
-                  onClick={inspect}
+                  isDisabled={!selected.length || !inventory.complete}
+                  onPress={inspect}
                 >
                   {zh ? "核对默认证书" : "Read current certificates"} · {selected.length}
-                </button>
+                </Button>
               </>
             )}
-          </section>
+          </Card>
           {evidence && (
-            <section className={s.panel}>
+            <Card className={s.panel}>
               <h2>{zh ? "现有证书与影响范围" : "Current certificates and scope"}</h2>
               {evidence.spec.sites.map((site) => (
                 <div className={v.record} key={site.id}>
@@ -381,31 +399,29 @@ export function Takeover({ accounts, issuers, dns, plans, legacy, unavailable }:
                     : "Observation only. Check occupancy, active HTTPS 443 and GetUserCertificateDetail access for SANs, expiry and SHA-256."}
                 </p>
               )}
-              <label>
-                {zh ? "接管方式" : "Plan"}
-                <select
-                  value={mode}
-                  onChange={(e) => {
-                    setMode(e.target.value);
-                    setError("");
-                  }}
-                >
-                  {Object.entries(modes).map(([key, label]) => (
-                    <option
-                      key={key}
-                      value={key}
-                      disabled={
-                        key !== "observe" &&
-                        (!ready ||
-                          (key === "window" && inWindow) ||
-                          (key === "reuse" && !evidence.spec.reuse))
-                      }
-                    >
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <SelectField
+                value={mode}
+                onChange={(value) => {
+                  setMode(value);
+                  setError("");
+                }}
+                label={zh ? "接管方式" : "Plan"}
+              >
+                {Object.entries(modes).map(([key, label]) => (
+                  <ListBox.Item
+                    key={key}
+                    id={key}
+                    isDisabled={
+                      key !== "observe" &&
+                      (!ready || (key === "window" && inWindow) || (key === "reuse" && !evidence.spec.reuse))
+                    }
+                    textValue={label}
+                  >
+                    {label}
+                    <ListBox.ItemIndicator />
+                  </ListBox.Item>
+                ))}
+              </SelectField>
               {ready && inWindow && (
                 <small>
                   {zh
@@ -421,14 +437,14 @@ export function Takeover({ accounts, issuers, dns, plans, legacy, unavailable }:
               )}
               {mode !== "observe" && (
                 <>
-                  <label>
-                    {zh ? "业务域名" : "Site hostname"}
-                    <input
+                  <TextField>
+                    <Label>{zh ? "业务域名" : "Site hostname"}</Label>
+                    <Input
                       placeholder="www.example.org"
                       value={host}
                       onChange={(e) => setHost(e.target.value)}
                     />
-                  </label>
+                  </TextField>
                   {host && uncovered.length > 0 && (
                     <p className={w.warn}>
                       {zh ? "该域名未被以下监听器的证书覆盖" : "Not covered by"} ·{" "}
@@ -437,29 +453,31 @@ export function Takeover({ accounts, issuers, dns, plans, legacy, unavailable }:
                   )}
                   {issue && (
                     <>
-                      <label>
-                        {zh ? "新证书名称" : "New certificate name"}
-                        <input
+                      <TextField>
+                        <Label>{zh ? "新证书名称" : "New certificate name"}</Label>
+                        <Input
                           value={name}
                           placeholder={hostname}
                           onChange={(e) => setName(e.target.value)}
                         />
-                      </label>
+                      </TextField>
                       <div className={s.pair}>
-                        <label>
-                          ACME
-                          <select value={acme} onChange={(e) => setAcme(e.target.value)}>
-                            <option value="">—</option>
-                            {options(issuers)}
-                          </select>
-                        </label>
-                        <label>
-                          DNS
-                          <select value={zone} onChange={(e) => setZone(e.target.value)}>
-                            <option value="">—</option>
-                            {options(dns)}
-                          </select>
-                        </label>
+                        <SelectField
+                          value={acme}
+                          onChange={(value) => setAcme(value)}
+                          label="ACME"
+                          placeholder="—"
+                        >
+                          {options(issuers)}
+                        </SelectField>
+                        <SelectField
+                          value={zone}
+                          onChange={(value) => setZone(value)}
+                          label="DNS"
+                          placeholder="—"
+                        >
+                          {options(dns)}
+                        </SelectField>
                       </div>
                       <div className={s.tools}>
                         <Link href="/acme-accounts" target="_blank">
@@ -472,17 +490,21 @@ export function Takeover({ accounts, issuers, dns, plans, legacy, unavailable }:
                     </>
                   )}
                   <div className={s.line}>
-                    <label>
-                      <input type="checkbox" checked={repair} onChange={(e) => setRepair(e.target.checked)} />
-                      {zh ? "允许定期纠正监听器绑定变化" : "Allow periodic drift repair"}
-                    </label>
+                    <Switch isSelected={repair} onChange={(checked) => setRepair(checked)}>
+                      <Switch.Content>
+                        <Switch.Control>
+                          <Switch.Thumb />
+                        </Switch.Control>
+                        {zh ? "允许定期纠正监听器绑定变化" : "Allow periodic drift repair"}
+                      </Switch.Content>
+                    </Switch>
                   </div>
                 </>
               )}
-            </section>
+            </Card>
           )}
-        </fieldset>
-        <aside className={s.panel}>
+        </Fieldset>
+        <Card className={s.panel}>
           <h2>{zh ? "计划摘要" : "Plan summary"}</h2>
           <div>
             <small>{zh ? "所选监听器" : "Selected listeners"}</small>
@@ -503,25 +525,25 @@ export function Takeover({ accounts, issuers, dns, plans, legacy, unavailable }:
           )}
           {!preview && !cancel && alert}
           {notice && (
-            <p role="status" className={w.ok}>
-              {notice}
-            </p>
+            <Alert status="success" role="status">
+              <Alert.Content>{notice}</Alert.Content>
+            </Alert>
           )}
-          <button
-            disabled={
+          <Button
+            isDisabled={
               pending ||
               !evidence ||
               (mode !== "observe" && (!hostname || !!uncovered.length)) ||
               (issue && (!acme || !zone))
             }
             className={s.submit}
-            onClick={review}
+            onPress={review}
           >
             {pending ? (zh ? "读取中…" : "Loading…") : zh ? "预览接管计划" : "Preview plan"}
-          </button>
-        </aside>
+          </Button>
+        </Card>
       </div>
-      <section className={s.panel + " " + v.history}>
+      <Card className={s.panel + " " + v.history}>
         <h2>
           {zh ? "我的接管计划" : "My takeover plans"} · {plans.length}
         </h2>
@@ -548,10 +570,13 @@ export function Takeover({ accounts, issuers, dns, plans, legacy, unavailable }:
                         {site.default} → {result.observed || "—"}
                       </p>
                     )}
-                    <details>
-                      <summary>
-                        {site.id} · {zh ? "原证书到期" : "Original expiry"} · {stamp(site.until)}
-                      </summary>
+                    <Expandable
+                      title={
+                        <>
+                          {site.id} · {zh ? "原证书到期" : "Original expiry"} · {stamp(site.until)}
+                        </>
+                      }
+                    >
                       <small>
                         {site.default} · {site.domains?.join(" · ") || "—"}
                       </small>
@@ -571,7 +596,7 @@ export function Takeover({ accounts, issuers, dns, plans, legacy, unavailable }:
                                 : "Not switched"}
                         </small>
                       )}
-                    </details>
+                    </Expandable>
                   </div>
                 );
               })}
@@ -596,10 +621,11 @@ export function Takeover({ accounts, issuers, dns, plans, legacy, unavailable }:
             {plan.cert ? (
               <Link href={"/workspace?selected=" + plan.cert}>{zh ? "查看证书" : "View certificate"} →</Link>
             ) : (
-              <button
+              <Button
+                variant="ghost"
                 className={s.action}
-                disabled={pending}
-                onClick={() => {
+                isDisabled={pending}
+                onPress={() => {
                   setError("");
                   setCancel(plan);
                 }}
@@ -611,14 +637,17 @@ export function Takeover({ accounts, issuers, dns, plans, legacy, unavailable }:
                   : zh
                     ? "停止计划"
                     : "Stop plan"}
-              </button>
+              </Button>
             )}
           </div>
         ))}
-        <details>
-          <summary>
-            {zh ? "旧版关联报告" : "Legacy binding report"} · {legacy.length}
-          </summary>
+        <Expandable
+          title={
+            <>
+              {zh ? "旧版关联报告" : "Legacy binding report"} · {legacy.length}
+            </>
+          }
+        >
           {legacy.map((item, i) => (
             <div key={i} className={s.line}>
               <Link href={"/workspace?selected=" + item.cert}>
@@ -631,8 +660,8 @@ export function Takeover({ accounts, issuers, dns, plans, legacy, unavailable }:
               {item.conflict && <b className={w.warn}>{zh ? "绑定冲突" : "Conflicting bindings"}</b>}
             </div>
           ))}
-        </details>
-      </section>
+        </Expandable>
+      </Card>
       <ResourceModal
         title={cancel ? (zh ? "停止计划" : "Stop plan") : zh ? "确认接管计划" : "Confirm plan"}
         isOpen={!!preview || !!cancel}

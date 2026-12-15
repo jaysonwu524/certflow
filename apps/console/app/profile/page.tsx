@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Button, Checkbox, Input, Label, ListBox, Select, Tag, TagGroup, TextField } from "@heroui/react";
+import { Alert, Avatar, Button, Card, Checkbox, Form, Input, Label, ListBox, Select, Tag, TagGroup, TextField } from "@heroui/react";
 import { Clock3, KeyRound, Mail, Monitor, Moon, Palette, RefreshCw, Save, Send, ShieldCheck, Sun, UserCircle, Webhook } from "lucide-react";
 import { ResourceEmptyState } from "@/components/ui/resource-empty-state";
 import { useLocale } from "@/components/providers/locale-provider";
@@ -159,17 +159,22 @@ export default function ProfilePage() {
 
   return (
     <div className="profile-grid">
-      <section className="panel profile-account-card">
-          <div className="profile-section-heading"><div className="profile-avatar"><UserCircle size={30} /></div><div><h2>{t("profile.account")}</h2><p>{t("profile.accountDescription")}</p></div></div>
+      <Card className="panel profile-account-card">
+          <div className="profile-section-heading">
+            <Avatar className="profile-avatar" aria-hidden="true">
+              <Avatar.Fallback><UserCircle size={30} /></Avatar.Fallback>
+            </Avatar>
+            <div><h2>{t("profile.account")}</h2><p>{t("profile.accountDescription")}</p></div>
+          </div>
           <dl className="profile-details-grid">
             <div><dt>{t("profile.email")}</dt><dd>{user.email}</dd></div><div><dt>{t("profile.role")}</dt><dd>{user.role === "admin" ? t("account.admin") : t("account.user")}</dd></div>
             <div><dt>{t("profile.accountStatus")}</dt><dd>{user.status === "active" ? t("profile.accountActive") : user.status}</dd></div><div><dt>{t("profile.lastLoginAt")}</dt><dd>{formatDate(user.lastLoginAt)}</dd></div>
             <div><dt>{t("profile.createdAt")}</dt><dd>{formatDate(user.createdAt)}</dd></div>
           </dl>
-          {user.mustChangePassword ? <div className="form-error" role="alert">{t("profile.passwordDescription")}</div> : null}
-      </section>
+          {user.mustChangePassword ? <Alert status="danger" className="form-error" role="alert"><Alert.Content>{t("profile.passwordDescription")}</Alert.Content></Alert> : null}
+      </Card>
 
-      <form className="form-section settings-form profile-security-settings" onSubmit={changePassword}>
+      <Form className="form-section settings-form profile-security-settings" onSubmit={changePassword}>
           <ProfileHeading icon={KeyRound} title={t("profile.password")} description={t("profile.passwordDescription")} />
           <div className="profile-password-fields">
             <TextField className="profile-current-password" name="current-password" type="password" isRequired><Label>{t("profile.currentPassword")}</Label><Input value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" /></TextField>
@@ -178,32 +183,32 @@ export default function ProfilePage() {
           </div>
           <p className="field-help">{t("profile.passwordHint")}</p>
           <Checkbox isSelected={revokeAfterPasswordChange} onChange={setRevokeAfterPasswordChange} isDisabled={passwordPending}><Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control><span>{t("profile.revokeOthers")}</span></Checkbox.Content></Checkbox>
-          {securityMessage ? <div className="auth-message" role="status">{securityMessage}</div> : null}{securityError ? <div className="form-error" role="alert">{securityError}</div> : null}
+          {securityMessage ? <Alert status="success" className="auth-message" role="status"><Alert.Content>{securityMessage}</Alert.Content></Alert> : null}{securityError ? <Alert status="danger" className="form-error" role="alert"><Alert.Content>{securityError}</Alert.Content></Alert> : null}
           <div className="form-actions"><Button type="submit" variant="primary" isDisabled={passwordPending}>{passwordPending ? t("profile.savingPassword") : t("profile.savePassword")}</Button></div>
-      </form>
+      </Form>
 
-      <section className="panel profile-sessions-card">
+      <Card className="panel profile-sessions-card">
           <ProfileHeading icon={Monitor} title={t("profile.sessions")} description={t("profile.sessionsDescription")} />
           <div className="profile-session-list">{sessions.map((session) => <div className="profile-session-item" key={session.id}><div><strong>{session.deviceLabel}</strong><span>{t("profile.lastActive")} {formatDate(session.lastSeenAt)}</span></div>{session.isCurrent ? <TagGroup aria-label={t("profile.currentSession")} size="sm"><TagGroup.List><Tag id={`current-session-${session.id}`}>{t("profile.currentSession")}</Tag></TagGroup.List></TagGroup> : null}</div>)}</div>
           <div className="profile-session-footer"><span>{otherSessions.length === 0 ? t("profile.noOtherSessions") : `${otherSessions.length} ${t("profile.sessions")}`}</span><Button type="button" size="sm" variant="secondary" isDisabled={sessionsPending || otherSessions.length === 0} onPress={() => void revokeOtherSessions()}>{t("profile.revokeOtherSessions")}</Button></div>
-      </section>
+      </Card>
 
-      <section className="panel profile-preferences">
+      <Card className="panel profile-preferences">
           <ProfileHeading icon={Palette} title={t("profile.appearance")} description={t("profile.appearanceDescription")} />
           <div className="profile-preference-fields">
-            <TextField className="profile-theme-field"><Label>{t("profile.theme")}</Label><Select selectedKey={selectedTheme} onSelectionChange={(key) => setTheme(String(key))}><Select.Trigger><Select.Value /></Select.Trigger><Select.Popover><ListBox><ListBox.Item id="system"><Monitor size={16} />{t("theme.system")}</ListBox.Item><ListBox.Item id="light"><Sun size={16} />{t("theme.light")}</ListBox.Item><ListBox.Item id="dark"><Moon size={16} />{t("theme.dark")}</ListBox.Item></ListBox></Select.Popover></Select></TextField>
-            <TextField className="profile-theme-field"><Label>{t("profile.themeColor")}</Label><Select selectedKey={themeColor} onSelectionChange={(key) => changeThemeColor(String(key))}><Select.Trigger><Select.Value /></Select.Trigger><Select.Popover><ListBox><ListBox.Item id="teal"><span className="theme-color-swatch theme-color-swatch-teal" />{t("themeColor.teal")}</ListBox.Item><ListBox.Item id="blue"><span className="theme-color-swatch theme-color-swatch-blue" />{t("themeColor.blue")}</ListBox.Item><ListBox.Item id="violet"><span className="theme-color-swatch theme-color-swatch-violet" />{t("themeColor.violet")}</ListBox.Item><ListBox.Item id="orange"><span className="theme-color-swatch theme-color-swatch-orange" />{t("themeColor.orange")}</ListBox.Item></ListBox></Select.Popover></Select></TextField>
+            <Select className="profile-theme-field" selectedKey={selectedTheme} onSelectionChange={(key) => setTheme(String(key))}><Label>{t("profile.theme")}</Label><Select.Trigger><Select.Value /></Select.Trigger><Select.Popover><ListBox><ListBox.Item id="system"><Monitor size={16} />{t("theme.system")}</ListBox.Item><ListBox.Item id="light"><Sun size={16} />{t("theme.light")}</ListBox.Item><ListBox.Item id="dark"><Moon size={16} />{t("theme.dark")}</ListBox.Item></ListBox></Select.Popover></Select>
+            <Select className="profile-theme-field" selectedKey={themeColor} onSelectionChange={(key) => changeThemeColor(String(key))}><Label>{t("profile.themeColor")}</Label><Select.Trigger><Select.Value /></Select.Trigger><Select.Popover><ListBox><ListBox.Item id="teal"><span className="theme-color-swatch theme-color-swatch-teal" />{t("themeColor.teal")}</ListBox.Item><ListBox.Item id="blue"><span className="theme-color-swatch theme-color-swatch-blue" />{t("themeColor.blue")}</ListBox.Item><ListBox.Item id="violet"><span className="theme-color-swatch theme-color-swatch-violet" />{t("themeColor.violet")}</ListBox.Item><ListBox.Item id="orange"><span className="theme-color-swatch theme-color-swatch-orange" />{t("themeColor.orange")}</ListBox.Item></ListBox></Select.Popover></Select>
           </div>
-      </section>
+      </Card>
 
-      <form className="form-section settings-form profile-webhook-settings" onSubmit={saveWebhook}>
+      <Form className="form-section settings-form profile-webhook-settings" onSubmit={saveWebhook}>
           <ProfileHeading icon={Webhook} title={t("profile.notifications")} description={t("profile.notificationsDescription")} />
           <div className="profile-delivery-health"><div><Mail size={16} /><span>{t("profile.emailDelivery")}</span><strong className={webhook.emailConfigured ? "is-success" : ""}>{webhook.emailConfigured ? t("profile.emailAvailable") : t("profile.emailUnavailable")}</strong></div><div><Clock3 size={16} /><span>{t("profile.webhookDelivery")}</span><strong className={webhook.lastDeliveryStatus === "succeeded" ? "is-success" : webhook.lastDeliveryStatus === "failed" ? "is-error" : ""}>{t(deliveryKey)}{webhook.lastDeliveryAt ? ` · ${formatDate(webhook.lastDeliveryAt)}` : ""}</strong></div>{webhook.lastDeliveryError ? <p className="profile-delivery-error">{webhook.lastDeliveryError}</p> : null}</div>
           <TextField className="w-full" name="webhook-url" type="url"><Label>{t("profile.webhookURL")}</Label><Input value={webhook.url} onChange={(event) => setWebhook((current) => ({ ...current, url: event.target.value }))} placeholder="https://example.com/certflow/events" inputMode="url" disabled={webhookPending} /></TextField>
           <Checkbox isSelected={webhook.enabled} onChange={(enabled) => setWebhook((current) => ({ ...current, enabled }))} isDisabled={webhookPending}><Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control><span>{t("profile.enableWebhook")}</span></Checkbox.Content></Checkbox><p className="field-help">{t("profile.webhookHint")}</p>
-          {webhookMessage ? <div className="auth-message" role="status">{webhookMessage}</div> : null}{webhookError ? <div className="form-error" role="alert">{webhookError}</div> : null}
+          {webhookMessage ? <Alert status="success" className="auth-message" role="status"><Alert.Content>{webhookMessage}</Alert.Content></Alert> : null}{webhookError ? <Alert status="danger" className="form-error" role="alert"><Alert.Content>{webhookError}</Alert.Content></Alert> : null}
           <div className="form-actions"><Button type="button" variant="secondary" isDisabled={webhookPending || !webhook.url.trim()} onPress={() => void testWebhook()}><Send size={16} />{t("profile.testWebhook")}</Button><Button type="submit" variant="primary" isDisabled={webhookPending}><Save size={16} />{webhookPending ? t("profile.savingNotifications") : t("profile.saveNotifications")}</Button></div>
-      </form>
+      </Form>
     </div>
   );
 }

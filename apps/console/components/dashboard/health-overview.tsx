@@ -1,6 +1,8 @@
 "use client";
 
-import Link from "next/link";
+import { Card, Link as HeroLink } from "@heroui/react";
+import { Expandable } from "@/components/ui/expandable";
+import Link from "@/components/ui/app-link";
 import {
   CalendarClock,
   ChevronRight,
@@ -62,7 +64,7 @@ export function HealthOverview({
           {setup ? (zh ? "开始配置" : "Get started") : t("certificate.create")}
         </Link>
       </div>
-      <div className="flow-panel health-stats">
+      <Card className="flow-panel health-stats">
         {[
           {
             label: zh ? "有效证书" : "Valid certificates",
@@ -93,17 +95,17 @@ export function HealthOverview({
             tone: "bad",
           },
         ].map(({ label, n, icon: Icon, href, tone }) => (
-          <a key={label} href={href} data-tone={n ? tone : ""}>
+          <HeroLink key={label} href={href} data-tone={n ? tone : ""}>
             <span>
               <Icon size={16} />
               {label}
             </span>
             <strong>{unavailable ? "—" : n}</strong>
-          </a>
+          </HeroLink>
         ))}
-      </div>
+      </Card>
       {setup ? (
-        <section className="flow-panel flow-stack">
+        <Card className="flow-panel flow-stack">
           <h2>{zh ? "申请第一张自动续期证书" : "Request your first auto-renewing certificate"}</h2>
           <p>
             {zh
@@ -111,11 +113,11 @@ export function HealthOverview({
               : "Connect Aliyun, verify DNS and add an ACME account. Completed steps are skipped."}
           </p>
           <Link href="/settings/setup">{zh ? "进入接入向导 →" : "Open setup guide →"}</Link>
-        </section>
+        </Card>
       ) : null}
       {!unavailable && !setup ? (
         <div className="health-grid">
-          <section id="expiry" className="flow-panel">
+          <Card id="expiry" className="flow-panel">
             <div className="flow-heading">
               <h2>{zh ? "到期与签发" : "Expiry and issuance"}</h2>
               <Link href="/certificates">{zh ? "全部证书" : "All certificates"}</Link>
@@ -151,8 +153,8 @@ export function HealthOverview({
                 <ChevronRight size={15} />
               </Link>
             ))}
-          </section>
-          <section id="issues" className="flow-panel">
+          </Card>
+          <Card id="issues" className="flow-panel">
             <div className="flow-heading">
               <h2>{zh ? "网站同步" : "Site sync"}</h2>
               <Link href="/sites">{zh ? "管理网站" : "Manage sites"}</Link>
@@ -180,13 +182,13 @@ export function HealthOverview({
                 <ChevronRight size={15} />
               </Link>
             ))}
-          </section>
+          </Card>
         </div>
       ) : null}
-      <details className="health-more">
-        <summary>{zh ? "运行统计与执行记录" : "Operations and execution history"}</summary>
+      <Expandable className="health-more" title={zh ? "运行统计与执行记录" : "Operations and execution history"}>
+
         {children}
-      </details>
+      </Expandable>
     </div>
   );
 }

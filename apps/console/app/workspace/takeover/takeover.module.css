@@ -6,6 +6,7 @@
   justify-content: space-between;
 }
 .bar button {
+  width: auto;
   padding-inline: 20px;
 }
 .choices {
