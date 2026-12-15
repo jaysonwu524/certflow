@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-15
+
+### Fixed
+- Build the console on the runner's native architecture and install Alpine runtime dependencies for each target. Check both image builds in pull requests without emulation.
+- Use v1.1.1 for both services when upgrading from v1.0.0. The v1.1.0 image set was incomplete.
+
 ## [1.1.0] - 2026-12-15
 
 ### Added
