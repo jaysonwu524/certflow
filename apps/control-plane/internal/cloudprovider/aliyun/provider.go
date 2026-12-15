@@ -367,5 +367,5 @@ func (p *Provider) UpdateListenerCertificate(ctx context.Context, credentials cl
 		return fmt.Errorf("invalid credential type for aliyun provider")
 	}
 
-	return p.albClient.ReplaceDefaultCertificate(ctx, toAliyunRPCCredentials(aliyunCred), req.RegionID, req.ListenerID, req.CertificateID)
+	return p.albClient.ReplaceDefaultCertificate(ctx, toAliyunRPCCredentials(aliyunCred), req.RegionID, req.ListenerID, req.CertificateID, req.ExpectedDefault, req.RecordDefault)
 }

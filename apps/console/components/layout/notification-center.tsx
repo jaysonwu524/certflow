@@ -13,6 +13,7 @@ import { apiRequest } from "@/lib/api-client";
 type Notification = {
   id: number;
   topic:
+    | "takeover.review"
     | "monitor.incident"
     | "certificate.incident"
     | "certificate.expiry"
@@ -61,6 +62,7 @@ const statusLabels: Record<string, TranslationKey> = {
 };
 
 function notificationTitle(item: Notification, t: ReturnType<typeof useLocale>["t"]) {
+  if (item.topic === "takeover.review") return t("notice.takeover",{name:item.payload.name||item.resourceId.slice(0,8)});
   if (item.topic === "monitor.incident") return monitorTitle(item.payload,t);
   if (item.topic === "certificate.expiry")
     return t(item.status === "expired" ? "notice.expired" : "notice.expiry", {
@@ -187,6 +189,10 @@ export function NotificationCenter({ workspace = false }: { workspace?: boolean 
   function navigateFromDetail() {
     if (!selected) return;
     setSelected(null);
+    if (selected.topic === "takeover.review") {
+      router.push("/workspace/takeover#plan-" + selected.resourceId);
+      return;
+    }
     if (selected.topic === "monitor.incident") {
       router.push("/workspace/activity?incidentId=" + encodeURIComponent(selected.resourceId));
       return;
@@ -387,7 +393,7 @@ export function NotificationCenter({ workspace = false }: { workspace?: boolean 
                 ) : (
                   <FileKey2 size={16} />
                 )}
-                {selected.topic === "monitor.incident" ? (locale==="en"?"View incident":"查看告警") : selected.topic === "execution.status"
+                {selected.topic === "takeover.review" ? (locale==="en"?"Review plan":"查看接管计划") : selected.topic === "monitor.incident" ? (locale==="en"?"View incident":"查看告警") : selected.topic === "execution.status"
                   ? t("notification.openExecutions")
                   : selected.topic === "verification.status"
                     ? t("notification.openResource")

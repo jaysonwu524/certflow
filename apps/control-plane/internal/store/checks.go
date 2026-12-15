@@ -54,7 +54,7 @@ func (s *Store) RequestSiteCheck(ctx context.Context, cert, target, mode string)
 			_, err = tx.Exec(ctx, "DELETE FROM site_check_plans WHERE certificate_id=$1 AND target_id=$2", cert, target)
 			return err
 		}
-		if host == "" || !coversSite(domains, host) {
+		if host == "" || !CoversSite(domains, host) {
 			return ErrSiteUnavailable
 		}
 		if mode != "" {
@@ -126,7 +126,7 @@ func (s *Store) ClaimSiteCheck(ctx context.Context) (SiteCheck, error) {
 	return check, err
 }
 
-func (c SiteCheck) Covered() bool { return coversSite(c.Domains, c.Host) }
+func (c SiteCheck) Covered() bool { return CoversSite(c.Domains, c.Host) }
 
 func (s *Store) CompleteSiteCheck(ctx context.Context, c SiteCheck, r SiteReport) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {

@@ -76,6 +76,7 @@ func main() {
 		worker.Run(ctx)
 	}()
 	go renewalScheduler.Run(ctx)
+	go apiServer.RunTakeovers(ctx, logger)
 	go apiServer.Metrics().Monitor(ctx, database, logger)
 	go apiServer.RunRealtime(ctx, logger)
 

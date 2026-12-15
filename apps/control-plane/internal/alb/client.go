@@ -3,12 +3,15 @@ package alb
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
 
 	"github.com/regenbio/certflow/apps/control-plane/internal/aliyunrpc"
 )
+
+var ErrBindingChanged = errors.New("listener binding changed")
 
 const apiVersion = "2020-06-16"
 
@@ -26,11 +29,12 @@ type LoadBalancer struct {
 	DNSName string `json:"dnsName"`
 }
 type Listener struct {
-	ID          string `json:"id"`
-	Port        int    `json:"port"`
-	Protocol    string `json:"protocol"`
-	Description string `json:"description"`
-	Status      string `json:"status"`
+	LoadBalancerID string `json:"loadBalancerId"`
+	ID             string `json:"id"`
+	Port           int    `json:"port"`
+	Protocol       string `json:"protocol"`
+	Description    string `json:"description"`
+	Status         string `json:"status"`
 }
 
 func New() *Client { return &Client{rpc: aliyunrpc.New(nil)} }
@@ -66,7 +70,9 @@ func (c *Client) GetLoadBalancer(ctx context.Context, credentials Credentials, r
 }
 
 func (c *Client) ListLoadBalancers(ctx context.Context, credentials Credentials, regionID string) ([]LoadBalancer, error) {
-	var response struct {
+	type page struct {
+		NextToken     string `json:"NextToken"`
+		TotalCount    int    `json:"TotalCount"`
 		LoadBalancers []struct {
 			ID     string `json:"LoadBalancerId"`
 			Name   string `json:"LoadBalancerName"`
@@ -74,19 +80,29 @@ func (c *Client) ListLoadBalancers(ctx context.Context, credentials Credentials,
 			DNS    string `json:"DNSName"`
 		} `json:"LoadBalancers"`
 	}
-	if err := c.rpc.Call(ctx, endpoint(regionID), apiVersion, "ListLoadBalancers", credentials, url.Values{"PageSize": {"100"}}, &response); err != nil {
+
+	items := make([]LoadBalancer, 0)
+	err := pages(func(params url.Values) (string, int, int, error) {
+		var response page
+		if err := c.rpc.Call(ctx, endpoint(regionID), apiVersion, "ListLoadBalancers", credentials, params, &response); err != nil {
+			return "", 0, 0, err
+		}
+		for _, item := range response.LoadBalancers {
+			items = append(items, LoadBalancer{ID: item.ID, Name: item.Name, Status: item.Status, DNSName: item.DNS})
+		}
+		return response.NextToken, len(response.LoadBalancers), response.TotalCount, nil
+	})
+	if err != nil {
 		return nil, err
-	}
-	items := make([]LoadBalancer, 0, len(response.LoadBalancers))
-	for _, item := range response.LoadBalancers {
-		items = append(items, LoadBalancer{ID: item.ID, Name: item.Name, Status: item.Status, DNSName: item.DNS})
 	}
 	return items, nil
 }
 
 func (c *Client) ListListeners(ctx context.Context, credentials Credentials, regionID, loadBalancerID string) ([]Listener, error) {
-	var response struct {
-		Listeners []struct {
+	type page struct {
+		NextToken  string `json:"NextToken"`
+		TotalCount int    `json:"TotalCount"`
+		Listeners  []struct {
 			LoadBalancerID      string `json:"LoadBalancerId"`
 			ListenerID          string `json:"ListenerId"`
 			ListenerPort        int    `json:"ListenerPort"`
@@ -97,41 +113,55 @@ func (c *Client) ListListeners(ctx context.Context, credentials Credentials, reg
 	}
 	// ListListeners currently accepts no reliable flattened list parameter in
 	// all ALB regions, so query the region and filter by the requested ALB ID.
-	if err := c.rpc.Call(ctx, endpoint(regionID), apiVersion, "ListListeners", credentials, url.Values{"PageSize": {"100"}}, &response); err != nil {
-		return nil, err
-	}
-	listeners := make([]Listener, 0, len(response.Listeners))
-	for _, listener := range response.Listeners {
-		if listener.LoadBalancerID != loadBalancerID {
-			continue
+
+	listeners := make([]Listener, 0)
+	err := pages(func(params url.Values) (string, int, int, error) {
+		var response page
+		if err := c.rpc.Call(ctx, endpoint(regionID), apiVersion, "ListListeners", credentials, params, &response); err != nil {
+			return "", 0, 0, err
 		}
-		listeners = append(listeners, Listener{ID: listener.ListenerID, Port: listener.ListenerPort, Protocol: listener.ListenerProtocol, Description: listener.ListenerDescription, Status: listener.ListenerStatus})
+		for _, listener := range response.Listeners {
+			if loadBalancerID != "" && listener.LoadBalancerID != loadBalancerID {
+				continue
+			}
+			listeners = append(listeners, Listener{LoadBalancerID: listener.LoadBalancerID, ID: listener.ListenerID, Port: listener.ListenerPort, Protocol: listener.ListenerProtocol, Description: listener.ListenerDescription, Status: listener.ListenerStatus})
+		}
+		return response.NextToken, len(response.Listeners), response.TotalCount, nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return listeners, nil
 }
 
-func (c *Client) ReplaceDefaultCertificate(ctx context.Context, credentials Credentials, regionID, listenerID, certificateID string) error {
-	var listener struct {
-		ListenerProtocol string `json:"ListenerProtocol"`
-		Certificates     []struct {
-			CertificateID string `json:"CertificateId"`
-			IsDefault     bool   `json:"IsDefault"`
-		} `json:"Certificates"`
-	}
-	if err := c.rpc.Call(ctx, endpoint(regionID), apiVersion, "GetListenerAttribute", credentials, url.Values{"ListenerId": {listenerID}}, &listener); err != nil {
+func (c *Client) ReplaceDefaultCertificate(ctx context.Context, credentials Credentials, regionID, listenerID, certificateID, expected string, record func(string) error) error {
+	listener, err := c.ReadListener(ctx, credentials, regionID, listenerID)
+	if err != nil {
 		return err
 	}
-	if listener.ListenerProtocol != "HTTPS" && listener.ListenerProtocol != "QUIC" {
+	if expected != "" {
+		current := listener.defaultID()
+		if current == certificateID && current != "" {
+			return record(current)
+		}
+		if current != expected || listener.Protocol != "HTTPS" || listener.Port != 443 || (!strings.EqualFold(listener.Status, "running") && !strings.EqualFold(listener.Status, "active")) {
+			if err := record(current); err != nil {
+				return err
+			}
+			return ErrBindingChanged
+		}
+	}
+	if listener.Protocol != "HTTPS" && listener.Protocol != "QUIC" {
 		return fmt.Errorf("listener does not support certificates")
 	}
 	params := url.Values{"ListenerId": {listenerID}}
 	defaultFound := false
 	for index, existing := range listener.Certificates {
 		position := fmt.Sprintf("Certificates.%d.", index+1)
-		params.Set(position+"CertificateId", existing.CertificateID)
-		isDefault := existing.IsDefault
-		if existing.IsDefault {
-			if existing.CertificateID == certificateID {
+		params.Set(position+"CertificateId", existing.ID)
+		isDefault := existing.Default
+		if existing.Default {
+			if existing.ID == certificateID {
 				return nil
 			}
 			params.Set(position+"CertificateId", certificateID)
@@ -144,7 +174,40 @@ func (c *Client) ReplaceDefaultCertificate(ctx context.Context, credentials Cred
 		params.Set("Certificates.1.CertificateId", certificateID)
 		params.Set("Certificates.1.IsDefault", "true")
 	}
-	return c.rpc.Call(ctx, endpoint(regionID), apiVersion, "UpdateListenerAttribute", credentials, params, nil)
+	err = c.rpc.Call(ctx, endpoint(regionID), apiVersion, "UpdateListenerAttribute", credentials, params, nil)
+	if expected == "" {
+		return err
+	}
+	// Even if the provider response was lost, read back before deciding to retry.
+	live, readErr := c.ReadListener(ctx, credentials, regionID, listenerID)
+	if readErr != nil {
+		return readErr
+	}
+	current := live.defaultID()
+	if err != nil && current == expected {
+		return err
+	}
+	if saveErr := record(current); saveErr != nil {
+		return saveErr
+	}
+	if current != certificateID {
+		return ErrBindingChanged
+	}
+	return nil
+}
+
+func (l ListenerEvidence) defaultID() string {
+	current := ""
+	for _, cert := range l.Certificates {
+		if !cert.Default {
+			continue
+		}
+		if current != "" || cert.ID == "" {
+			return ""
+		}
+		current = cert.ID
+	}
+	return current
 }
 
 func endpoint(regionID string) string {
@@ -154,6 +217,7 @@ func endpoint(regionID string) string {
 // ReadListener returns only observed attributes. The check worker does not
 // need the permission to change the binding.
 type ListenerEvidence struct {
+	Status         string `json:"ListenerStatus"`
 	LoadBalancerID string `json:"LoadBalancerId"`
 	Protocol       string `json:"ListenerProtocol"`
 	Port           int    `json:"ListenerPort"`
@@ -167,4 +231,36 @@ func (c *Client) ReadListener(ctx context.Context, credentials Credentials, regi
 	var result ListenerEvidence
 	err := c.rpc.Call(ctx, endpoint(region), apiVersion, "GetListenerAttribute", credentials, url.Values{"ListenerId": {listener}}, &result)
 	return result, err
+}
+
+// ALB uses opaque NextToken cursors. Never treat a truncated response as
+// a complete inventory or keep paging on a repeated token.
+func pages(read func(url.Values) (string, int, int, error)) error {
+	seen := map[string]bool{}
+	params := url.Values{"MaxResults": {"100"}}
+	count, expected := 0, 0
+	for {
+		next, n, total, err := read(params)
+		if err != nil {
+			return err
+		}
+		if total > 0 {
+			if expected != 0 && total != expected {
+				return fmt.Errorf("ALB inventory changed during scan")
+			}
+			expected = total
+		}
+		count += n
+		if next == "" {
+			if expected > 0 && expected != count {
+				return fmt.Errorf("incomplete ALB inventory")
+			}
+			return nil
+		}
+		if seen[next] {
+			return fmt.Errorf("repeated ALB cursor")
+		}
+		seen[next] = true
+		params.Set("NextToken", next)
+	}
 }

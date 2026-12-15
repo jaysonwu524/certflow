@@ -508,3 +508,53 @@ export type SiteCheck = {
   next: string|null;
   report: null | {binding:string; origin:CheckLayer; public:CheckLayer};
 };
+
+export type DiscoveredListener = {
+  id: string;
+  balancer: string;
+  name: string;
+  port: number;
+  protocol: string;
+  status: string;
+  missing?: number;
+  occupied?: boolean;
+};
+export type TakeoverPlan = {
+  results?: Record<string, { observed: string; blocked: boolean; switched: boolean }>;
+  id: string;
+  digest: string;
+  state: string;
+  expires: string;
+  next: string | null;
+  cert: string;
+  spec: {
+    region: string;
+    credential: string;
+    account: string;
+    mode: string;
+    host: string;
+    start: string | null;
+    reuse: string;
+    repair: boolean;
+    input: { domains: string[]; name: string };
+    sites: (DiscoveredListener & {
+      domains: string[] | null;
+      fingerprint: string;
+      until: string | null;
+      default: string;
+    })[];
+  };
+};
+export type LegacyBinding = {
+  cert: string;
+  name: string;
+  listener: string;
+  site: string;
+  task: string;
+  enabled: boolean;
+  minutes: number;
+  conflict: boolean;
+};
+export function getTakeovers() {
+  return apiGet<{ data: TakeoverPlan[]; legacy: LegacyBinding[] }>("/takeovers", { data: [], legacy: [] });
+}

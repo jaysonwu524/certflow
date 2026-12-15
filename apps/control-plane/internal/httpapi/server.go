@@ -167,6 +167,8 @@ func (s *Server) Router() http.Handler {
 		api.Delete("/automations/{automationID}", s.deleteAutomation)
 		api.Post("/automations/{automationID}/run", s.runAutomation)
 		api.Get("/workspace", s.workspace)
+		api.Get("/takeovers", s.takeoverPlans)
+		api.Post("/takeovers", s.takeover)
 		api.Post("/certificates/{certificateID}/checks", s.requestSiteCheck)
 		api.Get("/workspace/monitor", s.workspaceMonitor)
 		api.Get("/workspace/activity", s.workspaceActivity)

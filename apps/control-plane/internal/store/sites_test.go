@@ -327,14 +327,36 @@ func TestMigrateV100Sites(t *testing.T) {
 	exec(`INSERT INTO automation_tasks(id,name,certificate_id,action_type,interval_minutes,owner_user_id)
 	 VALUES($1,'existing',$2,'deploy_alb',120,$3)`, task, cert, user)
 	exec(`INSERT INTO automation_task_targets(automation_task_id,deployment_target_id) VALUES($1,$2)`, task, auto)
+	inactive := id.New()
+	exec(`INSERT INTO automation_tasks(id,name,certificate_id,action_type,interval_minutes,owner_user_id,enabled)
+ VALUES($1,'paused',$2,'deploy_alb',360,$3,false)`, inactive, cert, user)
+	exec(`INSERT INTO automation_task_targets(automation_task_id,deployment_target_id) VALUES($1,$2)`, inactive, manual)
 	for range 2 {
 		if err := s.Migrate(ctx, dsn); err != nil {
 			t.Fatal(err)
 		}
 	}
 	ctx = WithActor(ctx, Actor{ID: user, Role: "user"})
+	report, err := s.CompatibilityReport(ctx)
+	if err != nil || len(report) != 3 {
+		t.Fatalf("legacy report: %+v %v", report, err)
+	}
+	expected := map[string]LegacyBinding{
+		"":       {Cert: cert, Name: "legacy", Site: manual, Listener: manual, Enabled: true},
+		task:     {Cert: cert, Name: "legacy", Site: auto, Listener: auto, Task: task, Minutes: 120, Enabled: true},
+		inactive: {Cert: cert, Name: "legacy", Site: manual, Listener: manual, Task: inactive, Minutes: 360},
+	}
+	for _, link := range report {
+		if link != expected[link.Task] {
+			t.Fatalf("unexpected policy: %+v", link)
+		}
+		delete(expected, link.Task)
+	}
+	if len(expected) > 0 {
+		t.Fatal(expected)
+	}
 	r, err := s.GetCertificateRelations(ctx, cert)
-	if err != nil || len(r.Automations) != 1 || r.Automations[0].ID != task || len(r.Deployments) != 2 {
+	if err != nil || len(r.Automations) != 2 || len(r.Deployments) != 2 {
 		t.Fatalf("upgrade changed bindings: %+v %v", r, err)
 	}
 	for _, d := range r.Deployments {
@@ -343,6 +365,9 @@ func TestMigrateV100Sites(t *testing.T) {
 		}
 	}
 	other := WithActor(ctx, Actor{ID: id.New(), Role: "user"})
+	if foreign, err := s.CompatibilityReport(other); err != nil || len(foreign) > 0 {
+		t.Fatal("foreign report visible", err)
+	}
 	if visible, err := s.ListCertificates(other); err != nil || len(visible) != 0 {
 		t.Fatalf("owner isolation lost: %+v %v", visible, err)
 	}
@@ -370,7 +395,7 @@ func TestMigrateV100Sites(t *testing.T) {
 
 func TestSiteCoverage(t *testing.T) {
 	for host, want := range map[string]bool{"example.org": false, "api.EXAMPLE.org.": true, "x.api.example.org": false, "other.org": false} {
-		if coversSite([]string{"*.example.org"}, host) != want {
+		if CoversSite([]string{"*.example.org"}, host) != want {
 			t.Errorf("unexpected coverage for %s", host)
 		}
 	}

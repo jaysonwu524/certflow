@@ -17,7 +17,7 @@ import type {
 import { formatDate } from "@/lib/presentation";
 import s from "./controls.module.css";
 
-type Action = "enable" | "disable" | "attach" | "sync" | "pause" | "resume" | "rollback";
+type Action = "enable" | "disable" | "attach" | "sync" | "pause" | "resume" | "rollback" | "detach";
 
 export function LifecycleButton({
   cert,
@@ -45,6 +45,7 @@ export function LifecycleButton({
   const label = {
     enable: cert.nextCheck ? (zh ? "调整续期" : "Edit renewal") : zh ? "开启续期" : "Enable renewal",
     disable: zh ? "暂停续期" : "Pause renewal",
+    detach: zh ? "解除关联" : "Unlink site",
     attach: zh ? "关联网站" : "Link site",
     sync:
       site?.syncStatus === "failed" ? (zh ? "重试此站" : "Retry site") : zh ? "同步证书" : "Sync certificate",
@@ -78,6 +79,9 @@ export function LifecycleButton({
     disable: zh
       ? "暂停这张证书的全部自动续期策略。正在签发的订单和网站部署设置保持不变。"
       : "Pause all renewal policies for this certificate. In-flight orders and site deployment settings stay unchanged.",
+    detach: zh
+      ? "停止此站的部署和检查，移除这张证书与该站点的所有启用关联。仅含此站的部署策略会停用。云端证书、监听器绑定及证书续期保持不变。"
+      : "Stop checks and deployment for this site. Remove active links to this certificate and retire deployment policies with no other sites. Cloud bindings and renewal stay unchanged.",
     attach: auto
       ? (zh
           ? "已有证书将立即同步，以后签发时自动部署。"

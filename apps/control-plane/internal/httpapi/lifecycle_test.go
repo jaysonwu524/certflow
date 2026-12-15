@@ -37,6 +37,10 @@ import (
 // Exercise the actual Aliyun adapters, including the read before a listener
 // write, without sending HTTP requests outside the test process.
 type localProviders struct {
+	sans              string
+	scanFailed        bool
+	until             string
+	fp                string
 	ca                *ecdsa.PrivateKey
 	leaf              []byte
 	txt               string
@@ -65,6 +69,12 @@ func (a *localProviders) RoundTrip(req *http.Request) (*http.Response, error) {
 	code, body := 200, "{}"
 	switch action := req.Form.Get("Action"); action {
 	case "GetCallerIdentity":
+		body = `{"AccountId":"tenant-1"}`
+	case "ListLoadBalancers":
+		if a.scanFailed {
+			return nil, context.DeadlineExceeded
+		}
+		body = `{"LoadBalancers":[{"LoadBalancerId":"lb","LoadBalancerName":"test"}]}`
 	case "GetUserCertificateDetail":
 		if a.lookupUnavailable {
 			code, body = 400, `{"Code":"InvalidAction.NotFound","Message":"The specified api is not found."}`
@@ -73,7 +83,11 @@ func (a *localProviders) RoundTrip(req *http.Request) (*http.Response, error) {
 		if req.Form.Get("CertFilter") != "true" || req.Form.Get("CertId") == "" {
 			return nil, fmt.Errorf("expected a metadata-only certificate lookup")
 		}
-		body = fmt.Sprintf(`{"Id":%s}`, req.Form.Get("CertId"))
+		names := a.sans
+		if names == "" {
+			names = "example.org"
+		}
+		body = fmt.Sprintf(`{"Id":%s,"Sans":%q,"EndDate":%q,"Sha256Fingerprint":%q}`, req.Form.Get("CertId"), names, a.until, a.fp)
 	case "DescribeDomains":
 		if a.dnsDown {
 			return nil, context.DeadlineExceeded
@@ -100,7 +114,7 @@ func (a *localProviders) RoundTrip(req *http.Request) (*http.Response, error) {
 		a.uploaded = append(a.uploaded, req.Form.Get("Name"))
 		body = fmt.Sprintf(`{"CertId":%d}`, len(a.uploaded))
 	case "GetListenerAttribute":
-		body = fmt.Sprintf(`{"ListenerProtocol":"HTTPS","Certificates":[{"CertificateId":%q,"IsDefault":true}]}`, a.installed[listener])
+		body = fmt.Sprintf(`{"LoadBalancerId":"lb","ListenerStatus":"Running","ListenerPort":443,"ListenerProtocol":"HTTPS","Certificates":[{"CertificateId":%q,"IsDefault":true}]}`, a.installed[listener])
 	case "UpdateListenerAttribute":
 		if listener == "b" && a.failOnce {
 			a.failOnce = false
@@ -523,6 +537,172 @@ func TestLifecycleAPIAndWorker(t *testing.T) {
 	if alb.installed["a"] != "1" || alb.installed["b"] != "1" || len(alb.uploaded) != 2 {
 		t.Fatal("rollback did not reuse previous asset")
 	}
+	t.Run("takeover", func(t *testing.T) {
+		// A spare listener, authorized for the same user but still serving an
+		// external certificate. No writes until confirmation and issuance.
+		request("POST", path+"/lifecycle", map[string]string{"action": "detach", "targetId": sites[2]}, 204, nil)
+		alb.installed["c"] = "800"
+		alb.until = time.Now().AddDate(0, 0, 60).UTC().Format(time.RFC3339)
+		alb.fp = strings.Repeat("d", 64)
+		writes, uploads := alb.writes, alb.uploadAttempts
+		var overview struct{ Legacy []store.LegacyBinding }
+		request("GET", "/takeovers", nil, 200, &overview)
+		if len(overview.Legacy) != 3 {
+			t.Fatalf("legacy bindings: %+v", overview)
+		}
+		in := takeoverRequest{Action: "discover", Credential: cloud, Region: "test"}
+		var inv store.Inventory
+		call := func(status int, out any) { t.Helper(); request("POST", "/takeovers", in, status, out) }
+		call(200, &inv)
+		if !inv.Complete || len(inv.Entries) != 3 || inv.Entries[2].Occupied {
+			t.Fatal(inv)
+		}
+		alb.scanFailed = true
+		call(200, &inv)
+		if inv.Complete || inv.FailedRead != "ListLoadBalancers" || len(inv.Entries) != 3 {
+			t.Fatal("lost last complete inventory")
+		}
+		alb.scanFailed = false
+		call(200, &inv)
+		in.Action = "preview"
+		in.Listeners = []string{"c"}
+		in.Mode = "observe"
+		var p store.TakeoverPlan
+		call(200, &p)
+		confirm := func(status int) store.TakeoverPlan {
+			t.Helper()
+			var result store.TakeoverPlan
+			request("POST", "/takeovers", takeoverRequest{Action: "confirm", ID: p.ID, Digest: p.Digest}, status, &result)
+			return result
+		}
+		cancel := func() {
+			t.Helper()
+			request("POST", "/takeovers", takeoverRequest{Action: "cancel", ID: p.ID}, 204, nil)
+		}
+		if confirm(200).State != "observing" {
+			t.Fatal("not watching")
+		}
+		cancel()
+		// A fingerprint match links the existing version without another order.
+		alb.fp = versions.Data[1].Fingerprint
+		in.Host = "example.org"
+		in.Mode = "reuse"
+		call(200, &p)
+		if matched := confirm(200); matched.Cert != cert.ID {
+			t.Fatalf("wrong reuse: %+v", matched)
+		}
+		var reusedTarget string
+		check(conn.QueryRow(ctx, "SELECT target_id FROM takeover_claims WHERE plan_id=$1", p.ID).Scan(&reusedTarget))
+		request("POST", path+"/lifecycle", map[string]string{"action": "detach", "targetId": reusedTarget}, 204, nil)
+		alb.fp = strings.Repeat("d", 64)
+		in.Mode = "window"
+		in.Acme = acme
+		in.DNS = dns
+		in.Name = "external"
+		in.Host = "bad.example.org"
+		call(409, nil)
+		in.Host = "example.org"
+		alb.lookupUnavailable = true
+		call(409, nil)
+		alb.lookupUnavailable = false
+		alb.sans = "*.example.org"
+		call(409, nil)
+		alb.sans = "*.example.org,example.org,api.example.org,other.test"
+		call(422, nil)
+		alb.sans = "*.example.org,example.org,api.example.org"
+		call(200, &p)
+		if !slices.Equal(p.Spec.Input.Domains, []string{"*.example.org", "example.org"}) {
+			t.Fatalf("incomplete SANs: %v", p.Spec.Input.Domains)
+		}
+		alb.sans = ""
+		confirm(409)
+		call(200, &p)
+		alb.installed["c"] = "801"
+		confirm(409)
+		alb.installed["c"] = "800"
+		_, err := conn.Exec(ctx, "UPDATE takeover_plans SET expires_at=now() WHERE id=$1", p.ID)
+		check(err)
+		confirm(409)
+		call(200, &p)
+		if confirm(200).State != "waiting" || confirm(200).State != "waiting" {
+			t.Fatal("missing wait")
+		}
+		request("POST", path+"/lifecycle", map[string]string{"action": "attach", "targetId": sites[2]}, 409, nil)
+		alb.installed["c"] = "801"
+		_, err = conn.Exec(ctx, "UPDATE takeover_plans SET next_check=now() WHERE id=$1", p.ID)
+		check(err)
+		due, err := db.DueTakeover(ctx)
+		check(err)
+		check(server.advance(ctx, due))
+		if confirm(200).State != "review" {
+			t.Fatal("baseline change not detected")
+		}
+		cancel()
+		if n, err := db.QueuedJobCount(ctx); err != nil || n != 0 || alb.writes != writes || alb.uploadAttempts != uploads {
+			t.Fatal("waiting plan wrote to cloud")
+		}
+		in.Mode = "now"
+		call(200, &p)
+		accepted := confirm(200)
+		if accepted.Cert == "" || accepted.Cert != confirm(200).Cert {
+			t.Fatal("confirmation not idempotent")
+		}
+		if n, err := db.QueuedJobCount(ctx); err != nil || n != 1 {
+			t.Fatal("incorrect number of orders", n, err)
+		}
+		if run("issue") != "succeeded" {
+			t.Fatal("issuance failed")
+		}
+		alb.installed["c"] = "802"
+		if run("deploy") != "failed" || alb.writes != writes || alb.installed["c"] != "802" {
+			t.Fatal("unexpected takeover overwrite")
+		}
+		var records int
+		check(conn.QueryRow(ctx, "SELECT count(*) FROM takeover_changes WHERE plan_id=$1 AND observed='802'", p.ID).Scan(&records))
+		if records != 1 {
+			t.Fatal("missing drift evidence")
+		}
+		if !confirm(200).Results["c"].Blocked {
+			t.Fatal("drift was not persisted")
+		}
+		var target string
+		check(conn.QueryRow(ctx, "SELECT target_id FROM takeover_claims WHERE plan_id=$1", p.ID).Scan(&target))
+		guard, err := db.FirstSwitch(ctx, target)
+		check(err)
+		if !guard.Blocked {
+			t.Fatal("next deployment could overwrite external binding")
+		}
+		request("POST", "/certificates/"+accepted.Cert+"/lifecycle", map[string]string{"action": "detach", "targetId": target}, 204, nil)
+		// Move the waiting plan's deadline forward without changing cloud state.
+		in.Mode = "window"
+		in.Name = "scheduled"
+		call(200, &p)
+		if confirm(200).State != "waiting" {
+			t.Fatal("missing scheduled plan")
+		}
+		_, err = conn.Exec(ctx, `UPDATE takeover_plans SET expires_at=now()-interval '1 day',next_check=now(),
+ spec=jsonb_set(spec,'{start}',to_jsonb(now()-interval '1 minute')) WHERE id=$1`, p.ID)
+		check(err)
+		due, err = db.DueTakeover(ctx)
+		check(err)
+		check(server.advance(ctx, due))
+		if c := confirm(200); c.Cert == "" || c.State != "accepted" {
+			t.Fatalf("waiting plan did not start: %+v", c)
+		}
+		if n, err := db.QueuedJobCount(ctx); err != nil || n != 1 || alb.writes != writes {
+			t.Fatal("unexpected scheduled work", n, err)
+		}
+		alb.dnsDown = true
+		if run("issue") != "retry" || alb.writes != writes || alb.installed["c"] != "802" {
+			t.Fatal("failed issuance changed existing binding")
+		}
+		alb.dnsDown = false
+		_, err = conn.Exec(ctx, "UPDATE jobs SET next_run_at=now() WHERE kind='issue' AND status='queued'")
+		check(err)
+		if run("issue") != "succeeded" || alb.writes != writes || alb.installed["c"] != "802" {
+			t.Fatal("issuance retry changed binding before delivery")
+		}
+	})
 	for _, days := range []int{30, 15, 7, 3, 1, 0} {
 		_, err = conn.Exec(ctx, `UPDATE certificate_versions SET not_after=now()+$1::int*interval '1 day' WHERE id=$2`, days, versions.Data[1].ID)
 		check(err)
@@ -536,8 +716,8 @@ func TestLifecycleAPIAndWorker(t *testing.T) {
 	var hooks int
 	check(conn.QueryRow(ctx, `SELECT count(*) FROM notification_deliveries d JOIN realtime_events e ON d.realtime_event_id=e.id
  WHERE e.topic IN ('certificate.expiry','certificate.incident') AND d.channel='webhook' AND e.owner_user_id=$1`, user).Scan(&hooks))
-	if hooks != 10 {
-		t.Fatalf("expected 6 expiry and 4 incident webhook deliveries, got %d", hooks)
+	if hooks != 11 {
+		t.Fatalf("expected 6 expiry and 5 incident webhook deliveries, got %d", hooks)
 	}
 	if alerts != 6 {
 		t.Fatalf("wrong threshold alert count: %d", alerts)

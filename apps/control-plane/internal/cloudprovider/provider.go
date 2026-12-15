@@ -131,8 +131,10 @@ type Listener struct {
 
 // UpdateCertificateRequest contains parameters for updating listener certificate.
 type UpdateCertificateRequest struct {
-	RegionID       string
-	LoadBalancerID string
-	ListenerID     string
-	CertificateID  string
+	ExpectedDefault string
+	RecordDefault   func(string) error
+	RegionID        string
+	LoadBalancerID  string
+	ListenerID      string
+	CertificateID   string
 }

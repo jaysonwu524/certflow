@@ -1119,16 +1119,21 @@ func (s *Store) ListExecutions(ctx context.Context) ([]domain.ExecutionSummary, 
 }
 
 func (s *Store) CreateCertificate(ctx context.Context, input domain.CreateCertificateInput) (string, error) {
+	var cert string
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var err error
+		cert, err = s.createCertificateTx(ctx, tx, input)
+		return err
+	})
+	return cert, err
+}
+
+func (s *Store) createCertificateTx(ctx context.Context, tx pgx.Tx, input domain.CreateCertificateInput) (string, error) {
 	certificateID := id.New()
 	jobID := id.New()
 	now := time.Now().UTC()
 	owner := actorID(ctx)
 
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
 	if input.RequestID != "" {
 		prior, err := reserveRequest(ctx, tx, input, certificateID)
 		if err != nil || prior != "" {
@@ -1187,10 +1192,6 @@ func (s *Store) CreateCertificate(ctx context.Context, input domain.CreateCertif
 		INSERT INTO outbox_events (id, event_type, aggregate_type, aggregate_id, payload, created_at)
 		VALUES ($1, 'certificate.issue.queued', 'certificate', $2, jsonb_build_object('job_id', $3::text), $4)
 	`, id.New(), certificateID, jobID, now); err != nil {
-		return "", err
-	}
-
-	if err := tx.Commit(ctx); err != nil {
 		return "", err
 	}
 
@@ -2231,7 +2232,7 @@ func (s *Store) GetACMEAccount(ctx context.Context, accountID string) (domain.AC
 func (s *Store) UpdateACMEAccount(ctx context.Context, accountID string, input domain.CreateACMEAccountInput, ciphertext []byte, accountURL string) error {
 	result, err := s.pool.Exec(ctx, `
 		UPDATE acme_accounts
-		SET name = $2, directory_url = $3, email = $4,
+		SET name = $2, directory_url = $3, email = $4, config_version=config_version+1,
 			account_url = NULLIF($5, ''),
 			private_key_ciphertext = CASE WHEN octet_length($6::bytea) > 0 THEN $6 ELSE private_key_ciphertext END,
 			private_key_algorithm = CASE WHEN octet_length($6::bytea) > 0 THEN $7 ELSE private_key_algorithm END,
@@ -2435,7 +2436,7 @@ const deploymentTargetSelect = `
 	SELECT t.id, name, COALESCE(config->>'hostname',''), cloud_credential_id, config->>'region_id',
 		config->>'load_balancer_id', config->>'listener_id', config->>'listener_protocol', status, created_at,
 		EXISTS (SELECT 1 FROM certificate_site_links l JOIN deployment_targets linked ON linked.id=l.deployment_target_id
-			WHERE linked.config->>'listener_id'=t.config->>'listener_id' AND linked.deleted_at IS NULL)
+			WHERE linked.config->>'listener_id'=t.config->>'listener_id' AND linked.deleted_at IS NULL) OR EXISTS(SELECT FROM takeover_claims tc WHERE tc.listener=t.config->>'listener_id')
 	 ,COALESCE(h.certificate_id::text,''),COALESCE(h.certificate_name,''),COALESCE(h.auto_deploy,false),
  h.not_after,h.installed_until,COALESCE(h.sync_status,''),COALESCE(h.verification,''),h.checked_at,h.deployed_at,COALESCE(h.error_code,'')
  FROM deployment_targets t LEFT JOIN site_health h ON h.deployment_target_id=t.id AND h.owner_user_id=t.owner_user_id `

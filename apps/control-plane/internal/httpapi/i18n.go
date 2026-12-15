@@ -112,6 +112,13 @@ func localizedErrorMessage(locale, code, fallback string) string {
 // Chinese rendering even when a new backend code is introduced.
 var chineseErrorMessages = map[string]string{
 	"rollback_unavailable":                      "上一版本已失效、域名不匹配或当前版本已变更，请刷新后检查证书。",
+	"takeover_recheck":                          "资料不完整、配置已变更或预览已过期，请重新读取监听器并核对计划",
+	"takeover_occupied":                         "监听器已被占用或业务域名未被所有原证书覆盖",
+	"takeover_discovery_GetCallerIdentity":      "无法核对阿里云账户，请检查 STS GetCallerIdentity 权限并重试",
+	"takeover_discovery_ListLoadBalancers":      "无法完整读取负载均衡，请检查地域和 ALB ListLoadBalancers 权限并重试",
+	"takeover_discovery_ListListeners":          "无法完整读取监听器，请检查 ALB ListListeners 权限并重新扫描",
+	"takeover_discovery":                        "读取云资源失败，请核对账户、地域及 ALB 读取权限",
+	"takeover_failed":                           "接管计划处理失败，请稍后重试",
 	"certificate_name_exists":                   "证书名称已被使用，请更换名称",
 	"request_conflict":                          "申请已提交，参数发生变化，请重新核对",
 	"no_active_targets":                         "所有网站均已暂停或不可用",

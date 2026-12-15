@@ -167,6 +167,7 @@ export function Workspace({ snapshot, admin }: { snapshot: WorkspaceSnapshot | n
           >
             <RotateCw size={17} />
           </button>
+          <Link href="/workspace/takeover">{zh ? "接管证书" : "Take over"}</Link>
           <Link className={styles.primary} href="/workspace/new">
             <Plus size={17} />
             {zh ? "申请证书" : "New certificate"}
@@ -515,6 +516,7 @@ function Site({
             {(s.autoDeploy || s.paused) && (
               <LifecycleButton cert={cert} site={s} action={s.paused ? "resume" : "pause"} />
             )}
+            <LifecycleButton cert={cert} site={s} action="detach" />
             <Link href={`/workspace/activity?certificateId=${cert.id}&targetId=${s.id}`}>
               {zh ? "网站活动" : "Site activity"}
             </Link>

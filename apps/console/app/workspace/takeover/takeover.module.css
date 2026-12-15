@@ -1,0 +1,41 @@
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+.bar button {
+  padding-inline: 20px;
+}
+.choices {
+  max-height: 360px;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.choices > div {
+  padding-block: 12px;
+}
+.record {
+  padding: 14px;
+  background: var(--surface-subtle);
+  border-radius: var(--workspace-control);
+}
+.record small {
+  overflow-wrap: anywhere;
+}
+.history {
+  margin-top: var(--gap);
+}
+.history > div:target {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+@media (max-width: 600px) {
+  .choices {
+    max-height: 300px;
+  }
+  .bar button {
+    width: 100%;
+  }
+}

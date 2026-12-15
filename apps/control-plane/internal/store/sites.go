@@ -67,14 +67,17 @@ func lockAvailableListener(ctx context.Context, tx pgx.Tx, targetID string) erro
 	if err != nil {
 		return err
 	}
+	return reserveListener(ctx, tx, listener)
+}
+func reserveListener(ctx context.Context, tx pgx.Tx, listener string) error {
 	// Aliyun replaces a listener's default certificate for every hostname.
-	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('listener'),hashtext($1))`, listener); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('listener'),hashtext($1))`, listener); err != nil {
 		return err
 	}
 	var occupied bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (
 		SELECT 1 FROM certificate_site_links l JOIN deployment_targets t ON t.id=l.deployment_target_id
-		WHERE t.config->>'listener_id'=$1 AND t.deleted_at IS NULL
+		WHERE t.config->>'listener_id'=$1 AND t.deleted_at IS NULL UNION ALL SELECT 1 FROM takeover_claims WHERE listener=$1
 	)`, listener).Scan(&occupied); err != nil {
 		return err
 	}
@@ -95,7 +98,7 @@ func bindSite(ctx context.Context, tx pgx.Tx, certID, targetID string, auto bool
  FROM deployment_targets WHERE id=$2`, certID, targetID).Scan(&host, &domains); err != nil {
 		return err
 	}
-	if host != "" && !coversSite(domains, host) {
+	if host != "" && !CoversSite(domains, host) {
 		return ErrSiteUnavailable
 	}
 	result, err := tx.Exec(ctx, `INSERT INTO certificate_deployments(id,certificate_id,deployment_target_id,owner_user_id,auto_deploy)
@@ -115,7 +118,7 @@ func (s *Store) ChangeLifecycle(ctx context.Context, certID, action, targetID st
 	return s.ChangeLifecycleWithWindow(ctx, certID, action, targetID, nil)
 }
 
-func coversSite(domains []string, hostname string) bool {
+func CoversSite(domains []string, hostname string) bool {
 	host := strings.ToLower(strings.TrimSuffix(hostname, "."))
 	_, parent, hasParent := strings.Cut(host, ".")
 	for _, domain := range domains {

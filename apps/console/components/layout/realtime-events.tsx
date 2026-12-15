@@ -10,6 +10,7 @@ type RealtimeEvent = {
   id: number;
   topic:
     | "certificate.expiry"
+    | "takeover.review"
     | "monitor.incident"
     | "certificate.incident"
     | "certificate.status"
@@ -110,6 +111,7 @@ export function RealtimeEvents() {
         // The browser may reject storage in private or embedded contexts.
       }
       window.dispatchEvent(new CustomEvent("certflow:realtime", { detail: event }));
+      if (event.topic === "takeover.review") toast.warning(t("notice.takeover",{name:event.payload.name||event.resourceId.slice(0,8)}));
       if (event.topic === "monitor.incident") {
         const title = monitorTitle(event.payload, t);
         if (event.status === "recovered") toast.success(title + " · " + t("status.recovered"));
