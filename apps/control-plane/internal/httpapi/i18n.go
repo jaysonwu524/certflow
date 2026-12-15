@@ -115,6 +115,7 @@ var chineseErrorMessages = map[string]string{
 	"certificate_name_exists":                   "证书名称已被使用，请更换名称",
 	"request_conflict":                          "申请已提交，参数发生变化，请重新核对",
 	"no_active_targets":                         "所有网站均已暂停或不可用",
+	"site_check_unavailable":                    "请检查业务域名、关联状态和证书版本",
 	"site_unavailable":                          "网站不可用或监听器已绑定证书，请检查网站配置或先解除原绑定",
 	"manual_renewal":                            "手动 DNS 无法自动续期，请先配置自动 DNS",
 	"invalid_site_hostname":                     "请填写 HTTPS 443 监听器对应的具体域名，或留空跳过验证",

@@ -68,7 +68,7 @@ function notificationTitle(item: Notification, t: ReturnType<typeof useLocale>["
       days: item.payload.days ?? 0,
     });
   if (item.topic === "certificate.incident")
-    return t(item.payload.kind === "renew" ? "notice.renew" : "notice.deploy", {
+    return t(item.payload.kind === "verification" ? "notice.verification" : item.payload.kind === "renew" ? "notice.renew" : "notice.deploy", {
       name: [item.payload.name, item.payload.site].filter(Boolean).join(" / "),
     });
   if (item.topic === "certificate.status" && item.payload.kind === "renew")

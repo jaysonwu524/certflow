@@ -1,5 +1,5 @@
 WITH visible AS (
-  SELECT c.id,c.name,c.owner_user_id,c.status,c.created_at,c.key_algorithm,c.validation_mode,
+  SELECT c.id,c.name,c.owner_user_id,c.current_certificate_version_id,c.status,c.created_at,c.key_algorithm,c.validation_mode,
          c.renew_before_days,c.last_error_code,c.last_error,v.not_before,v.not_after,v.revoked_at,
          ARRAY(SELECT d.domain FROM certificate_domains d WHERE d.certificate_id=c.id ORDER BY d.position) AS domains,
          EXISTS(SELECT 1 FROM jobs j WHERE j.kind IN ('issue','renew') AND j.status='waiting_user'
@@ -15,16 +15,34 @@ WITH visible AS (
          bool_or(h.task_id IS NOT NULL) OVER target AS advanced,
          bool_or(h.task_id IS NULL) OVER target AS direct,
          EXISTS(SELECT 1 FROM site_sync_pauses p WHERE p.certificate_id=h.certificate_id AND p.deployment_target_id=h.deployment_target_id) AS paused,
-         h.auto_deploy AS "autoDeploy",h.sync_status AS "syncStatus",h.verification,
+         h.auto_deploy AS "autoDeploy",h.sync_status AS "syncStatus",CASE WHEN p.mode IS NULL THEN h.verification
+          WHEN q.completed_at<now()-interval '12 hours' THEN 'stale'
+          WHEN q.report IS NULL THEN 'unconfigured'
+          WHEN q.report->>'binding'='mismatch' THEN 'mismatch'
+          WHEN q.report#>>'{origin,status}'<>'verified' THEN q.report#>>'{origin,status}'
+          WHEN q.report->>'binding'<>'verified' THEN 'unavailable'
+          ELSE q.report#>>'{public,status}' END AS verification,
+         CASE WHEN p.mode IS NOT NULL THEN jsonb_build_object(
+           'mode',p.mode,'next',p.next_check,'checked',q.completed_at,'report',q.report,
+           'expired',q.completed_at<now()-interval '12 hours',
+           'pending',EXISTS(SELECT FROM site_checks a WHERE a.certificate_id=c.id AND a.target_id=t.id AND a.completed_at IS NULL)
+         ) END AS "check",
          h.deployed_at AS "deployedAt",h.checked_at AS "checkedAt",h.installed_until AS "installedUntil",
          h.error_code AS "errorCode",h.error_message AS "lastError"
   FROM certificate_site_health h
   JOIN visible c ON c.id=h.certificate_id AND c.owner_user_id=h.owner_user_id
   JOIN deployment_targets t ON t.id=h.deployment_target_id AND t.owner_user_id=c.owner_user_id AND t.deleted_at IS NULL
+  LEFT JOIN site_check_plans p ON p.certificate_id=c.id AND p.target_id=t.id
+  LEFT JOIN LATERAL (
+    SELECT report,completed_at FROM site_checks q WHERE q.certificate_id=c.id AND q.target_id=t.id
+    AND q.version_id=c.current_certificate_version_id AND q.config_version=t.config_version
+    AND q.revision=p.revision AND q.completed_at IS NOT NULL AND NOT q.superseded
+    ORDER BY q.id DESC LIMIT 1
+  ) q ON true
   WINDOW target AS (PARTITION BY h.certificate_id,h.deployment_target_id)
   ORDER BY h.certificate_id,h.deployment_target_id,h.auto_deploy DESC,h.task_id NULLS FIRST
 ), site_summary AS (
-  SELECT certificate_id,bool_or("syncStatus"='failed' OR verification IN ('mismatch','unavailable')) AS failed,
+  SELECT certificate_id,bool_or("syncStatus"='failed' OR verification IN ('mismatch','unavailable','invalid','partial','incomplete','stale')) AS failed,
          bool_or(strpos(lower(name),lower($2))>0 OR strpos(lower(hostname),lower($2))>0) AS matched
   FROM sites GROUP BY certificate_id
 ), matches AS (

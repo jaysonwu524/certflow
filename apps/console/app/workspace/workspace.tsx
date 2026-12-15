@@ -22,6 +22,7 @@ import { useLocale, type TranslationKey } from "@/components/providers/locale-pr
 import { translateErrorCode } from "@/lib/error-message";
 import { formatDate, formatDateTime } from "@/lib/presentation";
 import type { WorkspaceSnapshot, WorkspaceCertificate, WorkspaceSite } from "@/lib/api";
+import { SiteCheckPanel, checkLabel } from "./site-check";
 import { LifecycleButton } from "./lifecycle";
 import controls from "./controls.module.css";
 import styles from "./workspace.module.css";
@@ -450,15 +451,10 @@ function Site({
         running: zh ? "同步中" : "Syncing",
       } as Record<string, string>
     )[s.syncStatus] ?? (zh ? "待同步" : "Pending");
-  const check =
-    (
-      {
-        verified: zh ? "已验证" : "Verified",
-        mismatch: zh ? "指纹不符" : "Mismatch",
-        unavailable: zh ? "验证失败" : "Unavailable",
-      } as Record<string, string>
-    )[s.verification] ?? (zh ? "未验证" : "Unverified");
-  const problem = s.syncStatus === "failed" || ["mismatch", "unavailable"].includes(s.verification);
+  const check = checkLabel(s.verification, zh);
+  const problem =
+    s.syncStatus === "failed" ||
+    ["mismatch", "unavailable", "partial", "invalid", "incomplete", "stale"].includes(s.verification);
   const source = s.advanced
     ? s.direct
       ? zh
@@ -505,9 +501,12 @@ function Site({
             {zh ? "最近部署" : "Last deployment"}　{formatDateTime(s.deployedAt, locale, "—")}　
             {zh ? "部署版本到期" : "Installed expiry"}　{formatDate(s.installedUntil, locale)}
           </p>
-          <p>
-            HTTPS　{check}　{formatDateTime(s.checkedAt, locale, "")}
-          </p>
+          {!s.check && (
+            <p>
+              HTTPS　{check}　{formatDateTime(s.checkedAt, locale, "")}
+            </p>
+          )}
+          <SiteCheckPanel cert={cert} site={s} />
           {s.syncStatus === "failed" && (
             <p className={styles.warn}>{translateErrorCode(s.errorCode, s.lastError || sync, t)}</p>
           )}

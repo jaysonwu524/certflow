@@ -150,3 +150,21 @@ func (c *Client) ReplaceDefaultCertificate(ctx context.Context, credentials Cred
 func endpoint(regionID string) string {
 	return "https://alb." + strings.TrimSpace(regionID) + ".aliyuncs.com/"
 }
+
+// ReadListener returns only observed attributes. The check worker does not
+// need the permission to change the binding.
+type ListenerEvidence struct {
+	LoadBalancerID string `json:"LoadBalancerId"`
+	Protocol       string `json:"ListenerProtocol"`
+	Port           int    `json:"ListenerPort"`
+	Certificates   []struct {
+		ID      string `json:"CertificateId"`
+		Default bool   `json:"IsDefault"`
+	} `json:"Certificates"`
+}
+
+func (c *Client) ReadListener(ctx context.Context, credentials Credentials, region, listener string) (ListenerEvidence, error) {
+	var result ListenerEvidence
+	err := c.rpc.Call(ctx, endpoint(region), apiVersion, "GetListenerAttribute", credentials, url.Values{"ListenerId": {listener}}, &result)
+	return result, err
+}

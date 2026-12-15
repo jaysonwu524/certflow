@@ -128,6 +128,7 @@ func TestCertificateLifecycle(t *testing.T) {
 		return v
 	}
 	v := issue(claim("issue"), 60)
+	t.Run("read only verification", func(t *testing.T) { testSiteChecks(t, s, ctx, cert, sites[0]) })
 	scan := func(want int) {
 		t.Helper()
 		exec("UPDATE automation_tasks SET next_run_at=now()")

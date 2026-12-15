@@ -189,6 +189,9 @@ func (s *Store) ChangeLifecycleWithWindow(ctx context.Context, certID, action, t
 			return tx.Commit(ctx)
 		}
 		if action == "detach" {
+			if _, err = tx.Exec(ctx, "DELETE FROM site_check_plans WHERE certificate_id=$1 AND target_id=$2", certID, targetID); err != nil {
+				return err
+			}
 			if _, err = tx.Exec(ctx, "DELETE FROM site_sync_pauses WHERE certificate_id=$1 AND deployment_target_id=$2", certID, targetID); err != nil {
 				return err
 			}

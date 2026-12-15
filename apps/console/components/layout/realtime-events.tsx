@@ -118,7 +118,7 @@ export function RealtimeEvents() {
       }
       if (event.topic === "certificate.incident") {
         const name = [event.payload.name, event.payload.site].filter(Boolean).join(" / ");
-        const title = t(event.payload.kind === "renew" ? "notice.renew" : "notice.deploy", { name });
+        const title = t(event.payload.kind === "verification" ? "notice.verification" : event.payload.kind === "renew" ? "notice.renew" : "notice.deploy", { name });
         if (event.status === "recovered") toast.success(title + " · " + t("status.recovered"));
         else toast.danger(title + " · " + t("notification.status.failed"));
       }

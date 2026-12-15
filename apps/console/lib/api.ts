@@ -410,6 +410,7 @@ export type WorkspaceSite = Pick<
   | "errorCode"
 > & {
   paused: boolean;
+  check: SiteCheck | null;
   direct: boolean;
   advanced: boolean;
   listener: string;
@@ -492,3 +493,18 @@ export type Monitoring = {
 export function getMonitoring(params: URLSearchParams) {
   return apiGet<Monitoring | null>("/workspace/monitor?" + params, null);
 }
+
+export type CheckLayer = {
+  status: string;
+  total: number;
+  matched: number;
+  addresses: null | {address:string;status:string;fingerprint?:string;until?:string}[];
+};
+export type SiteCheck = {
+  mode: string;
+  pending: boolean;
+  expired: boolean;
+  checked: string|null;
+  next: string|null;
+  report: null | {binding:string; origin:CheckLayer; public:CheckLayer};
+};

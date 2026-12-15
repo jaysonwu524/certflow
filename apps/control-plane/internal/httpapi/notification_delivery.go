@@ -346,8 +346,11 @@ func notificationSubject(event domain.RealtimeEvent) string {
 	}
 	if event.Topic == "certificate.incident" {
 		action := "续签"
-		if payload["kind"] == "deploy" {
+		if payload["kind"] == "deploy" || payload["kind"] == "verification" {
 			action = "网站同步"
+			if payload["kind"] == "verification" {
+				action = "网站验证"
+			}
 			if site, ok := payload["site"].(string); ok {
 				name += " / " + strings.Join(strings.Fields(site), " ")
 			}

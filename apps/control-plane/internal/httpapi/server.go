@@ -167,6 +167,7 @@ func (s *Server) Router() http.Handler {
 		api.Delete("/automations/{automationID}", s.deleteAutomation)
 		api.Post("/automations/{automationID}/run", s.runAutomation)
 		api.Get("/workspace", s.workspace)
+		api.Post("/certificates/{certificateID}/checks", s.requestSiteCheck)
 		api.Get("/workspace/monitor", s.workspaceMonitor)
 		api.Get("/workspace/activity", s.workspaceActivity)
 		api.Get("/certificates", s.listCertificates)
@@ -2327,4 +2328,29 @@ func (s *Server) workspaceMonitor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, data)
+}
+
+func (s *Server) requestSiteCheck(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		TargetID string `json:"targetId"`
+		Mode     string `json:"mode"`
+	}
+	if !decodeBody(w, r, &input) {
+		return
+	}
+	switch input.Mode {
+	case "", "off", "direct", "independent", "unknown":
+	default:
+		writeError(w, 422, "site_unavailable", "Invalid public certificate mode")
+		return
+	}
+	err := s.store.RequestSiteCheck(r.Context(), chi.URLParam(r, "certificateID"), input.TargetID, input.Mode)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows), errors.Is(err, store.ErrSiteUnavailable):
+		writeError(w, 409, "site_check_unavailable", "Check the hostname, binding, status and current certificate")
+	case err != nil:
+		writeError(w, 500, "check_failed", "Unable to schedule verification")
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
 }

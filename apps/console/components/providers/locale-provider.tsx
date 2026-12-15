@@ -1115,6 +1115,7 @@ export const messages = {
   "status.recovered": { "zh-CN": "已恢复", en: "Recovered" },
   "notice.expiry": { "zh-CN": "{name} 将在 {days} 天内到期", en: "{name} expires within {days} days" },
   "notice.expired": { "zh-CN": "{name} 已过期", en: "{name} has expired" },
+  "notice.verification": { "zh-CN": "{name} · 网站验证", en: "{name} · Site verification" },
   "notice.renew": { "zh-CN": "{name} · 证书续签", en: "{name} · Renewal" },
   "notice.deploy": { "zh-CN": "{name} · 网站同步", en: "{name} · Site sync" },
   "site.invalid": {

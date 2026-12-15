@@ -19,3 +19,9 @@ Pages start at 1 with 20 certificates per page. A matching `selected` certificat
 ### Automation monitoring
 
 GET /api/v1/workspace/monitor returns up to 100 incidents, open first. Filters include `certificateId`, `incidentId` and `scope=mine`. Only the global admin view includes stage progress, worker polling, queue age and lease count. A null last success means no successful scan has been recorded. The monitor.incident event uses the incident ID and a status of failed, escalated, disabled or recovered. Service readiness remains independent of scheduling results.
+
+### Read-only site verification
+
+POST /api/v1/certificates/{certificateID}/checks accepts `targetId` and an optional `mode`. The owner can opt in with `direct`, `independent` or `unknown`. Omit mode to repeat a configured check. Use `off` to remove the plan. A 204 response acknowledges the request. It does not attest that the site passed. Unsupported, unbound, paused or uncovered sites cannot be manually queued.
+
+GET /api/v1/workspace includes a nullable site `check` with mode, pending flag, checked/next times, expiry flag and the latest matching report. The report separates observed binding, ALB origin and public HTTPS. Address counts describe the current DNS sample. The first 32 unique addresses are eligible for verification. Only the managed fingerprint counts towards matched. An independently valid leaf is not a match. Once enabled, checks run after deployments and every six hours, with additional checks during propagation. A check cannot invoke a deployment or change a listener. Existing scheduled deployments retain their own behavior.

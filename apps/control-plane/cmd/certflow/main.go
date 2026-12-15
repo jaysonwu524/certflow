@@ -66,7 +66,9 @@ func main() {
 	worker.Register("issue", issuanceProcessor.Handle)
 	worker.Register("renew", issuanceProcessor.Handle)
 	worker.Register("upload", certupload.New(database, box).Handle)
-	worker.Register("deploy", deployment.New(database, box).Handle)
+	deployments := deployment.New(database, box)
+	worker.Register("deploy", deployments.Handle)
+	go deployments.RunChecks(ctx, logger)
 	renewalScheduler := renewal.New(database, logger, apiServer.Metrics())
 	workerDone := make(chan struct{})
 	go func() {

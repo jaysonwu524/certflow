@@ -12,22 +12,23 @@ type WorkspaceQuery struct {
 }
 
 type WorkspaceSite struct {
-	Paused         bool       `json:"paused"`
-	ID             string     `json:"id"`
-	Name           string     `json:"name"`
-	Hostname       string     `json:"hostname"`
-	Region         string     `json:"region"`
-	Listener       string     `json:"listener"`
-	Advanced       bool       `json:"advanced"`
-	Direct         bool       `json:"direct"`
-	AutoDeploy     bool       `json:"autoDeploy"`
-	SyncStatus     string     `json:"syncStatus"`
-	Verification   string     `json:"verification"`
-	ErrorCode      string     `json:"errorCode"`
-	LastError      string     `json:"lastError"`
-	DeployedAt     *time.Time `json:"deployedAt"`
-	InstalledUntil *time.Time `json:"installedUntil"`
-	CheckedAt      *time.Time `json:"checkedAt"`
+	Check          *CheckSummary `json:"check"`
+	Paused         bool          `json:"paused"`
+	ID             string        `json:"id"`
+	Name           string        `json:"name"`
+	Hostname       string        `json:"hostname"`
+	Region         string        `json:"region"`
+	Listener       string        `json:"listener"`
+	Advanced       bool          `json:"advanced"`
+	Direct         bool          `json:"direct"`
+	AutoDeploy     bool          `json:"autoDeploy"`
+	SyncStatus     string        `json:"syncStatus"`
+	Verification   string        `json:"verification"`
+	ErrorCode      string        `json:"errorCode"`
+	LastError      string        `json:"lastError"`
+	DeployedAt     *time.Time    `json:"deployedAt"`
+	InstalledUntil *time.Time    `json:"installedUntil"`
+	CheckedAt      *time.Time    `json:"checkedAt"`
 }
 
 type WorkspaceCertificate struct {
@@ -73,4 +74,13 @@ func (s *Store) Workspace(ctx context.Context, q WorkspaceQuery) (WorkspaceSnaps
 	err := s.pool.QueryRow(ctx, workspaceSQL, ownerID(ctx), q.Search, q.Filter, q.Selected, max(1, q.Page), out.PageSize, actorID(ctx)).Scan(
 		&out.AsOf, &out.Counts.All, &out.Counts.Attention, &out.Counts.Expiring, &out.Page, &out.Data)
 	return out, err
+}
+
+type CheckSummary struct {
+	Mode    string      `json:"mode"`
+	Pending bool        `json:"pending"`
+	Expired bool        `json:"expired"`
+	Checked *time.Time  `json:"checked"`
+	Next    *time.Time  `json:"next"`
+	Report  *SiteReport `json:"report"`
 }
