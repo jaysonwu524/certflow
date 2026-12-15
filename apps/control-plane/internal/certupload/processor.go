@@ -47,6 +47,10 @@ func (p *Processor) Handle(ctx context.Context, claimed store.ClaimedJob, report
 		return err
 	}
 
+	if claimed.CertificateVersionID != "" && configuration.CertificateVersionID != claimed.CertificateVersionID {
+		return job.Permanent("version_superseded", "a newer certificate version is already current")
+	}
+
 	providerName := configuration.CloudCredential.Provider
 	if providerName == "" {
 		providerName = "aliyun"
@@ -110,6 +114,9 @@ func (p *Processor) Handle(ctx context.Context, claimed store.ClaimedJob, report
 			}
 			if err != nil {
 				return job.Retryable("upload_configuration_load_failed", "could not reload upload configuration", 0)
+			}
+			if latest.CertificateVersionID != configuration.CertificateVersionID || latest.CloudCredential.ID != configuration.CloudCredential.ID {
+				return job.Permanent("version_superseded", "certificate or credential changed before upload")
 			}
 			if latest.RemoteCertificateID != "" && latest.LastUploadedVersionID == configuration.CertificateVersionID {
 				if lookup, ok := provider.(cloudprovider.CertificateLookupProvider); ok {

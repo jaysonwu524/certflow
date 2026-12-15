@@ -1,0 +1,286 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/regenbio/certflow/apps/control-plane/internal/domain"
+	"github.com/regenbio/certflow/apps/control-plane/internal/id"
+	"github.com/regenbio/certflow/apps/control-plane/internal/testdb"
+)
+
+func TestCertificateLifecycle(t *testing.T) {
+	dsn := testdb.Schema(t)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	owner, account, dns, cloud, cred := id.New(), id.New(), id.New(), id.New(), id.New()
+	ctx := WithActor(context.Background(), Actor{ID: owner, Role: "user"})
+	s, err := New(ctx, dsn)
+	check(err)
+	defer s.Close()
+	check(s.Migrate(ctx, dsn))
+	exec := func(sql string, args ...any) { t.Helper(); _, err := s.pool.Exec(ctx, sql, args...); check(err) }
+	exec(`INSERT INTO users(id,email,password_hash,role) VALUES($1,'qa@example.org','unused','user')`, owner)
+	exec(`INSERT INTO acme_accounts(id,name,directory_url,email,private_key_ciphertext,private_key_algorithm,status,owner_user_id)
+ VALUES($1,'issuer','','','x','ecdsa_p256','active',$2)`, account, owner)
+	exec(`INSERT INTO cloud_credentials(id,name,provider,credential_hint,status,owner_user_id) VALUES($1,'cloud','aliyun','','active',$2)`, cloud, owner)
+	exec(`INSERT INTO cloud_credential_versions(id,cloud_credential_id,credentials_ciphertext,credential_hint,version) VALUES($1,$2,'x','',1)`, cred, cloud)
+	exec(`UPDATE cloud_credentials SET current_version_id=$1`, cred)
+	exec(`INSERT INTO dns_accounts(id,name,provider,cloud_credential_id,status,allowed_zones,verified_credential_version_id,owner_user_id)
+ VALUES($1,'dns','aliyun',$2,'active','{example.org}',$3,$4)`, dns, cloud, cred, owner)
+	sites := []string{id.New(), id.New()}
+	for _, site := range sites {
+		check(s.CreateDeploymentTarget(ctx, site, domain.CreateDeploymentTargetInput{Name: site, CloudCredentialID: cloud, ListenerID: site, Hostname: "example.org"}, "HTTPS"))
+	}
+	input := domain.CreateCertificateInput{Name: "example.org", Domains: []string{"example.org"}, AcmeAccountID: account, DefaultDNSAccountID: dns, KeyAlgorithm: "ecdsa_p256", RenewBeforeDays: 30, ValidationMode: "auto", AutoRenew: true, DeploymentTargetIDs: []string{sites[0], id.New()}}
+	if _, err = s.CreateCertificate(ctx, input); !errors.Is(err, ErrSiteUnavailable) {
+		t.Fatalf("invalid target: %v", err)
+	}
+	input.DeploymentTargetIDs = sites
+	cert, err := s.CreateCertificate(ctx, input)
+	check(err)
+	relations, err := s.GetCertificateRelations(ctx, cert)
+	check(err)
+	if len(relations.Automations) != 1 || len(relations.Deployments) != 2 {
+		t.Fatalf("incomplete setup: %+v", relations)
+	}
+	if _, err := s.QueueAutomationRun(ctx, relations.Automations[0].ID); !errors.Is(err, ErrAutomationRunInProgress) {
+		t.Fatalf("manual renewal overlapped initial order: %v", err)
+	}
+	target, err := s.GetDeploymentTarget(ctx, sites[0])
+	check(err)
+	if !target.ListenerBound {
+		t.Fatal("bound site still selectable")
+	}
+	conflict := domain.CreateAutomationTaskInput{Name: "conflict", CertificateID: cert, Enabled: true, IntervalMinutes: 60, ActionType: "deploy_alb", DeploymentTargetIDs: sites[:1]}
+	if err := s.CreateAutomationTask(ctx, id.New(), conflict); !errors.Is(err, ErrSiteUnavailable) {
+		t.Fatalf("legacy conflict: %v", err)
+	}
+	conflict.Enabled = false
+	paused := id.New()
+	check(s.CreateAutomationTask(ctx, paused, conflict))
+	conflict.Enabled = true
+	if err := s.UpdateAutomationTask(ctx, paused, conflict); !errors.Is(err, ErrSiteUnavailable) {
+		t.Fatalf("reactivation conflict: %v", err)
+	}
+	check(s.DeleteAutomationTask(ctx, paused))
+	if err := s.CreateCertificateDeployment(ctx, id.New(), domain.CreateCertificateDeploymentInput{CertificateID: cert, TargetID: sites[0]}); !errors.Is(err, ErrSiteUnavailable) {
+		t.Fatalf("direct conflict: %v", err)
+	}
+	if err := s.UpdateDeploymentTarget(ctx, sites[0], domain.CreateDeploymentTargetInput{Name: "renamed", CloudCredentialID: cloud, ListenerID: sites[1]}, "HTTPS"); !errors.Is(err, ErrSiteUnavailable) {
+		t.Fatalf("retarget conflict: %v", err)
+	}
+	claim := func(kind string) *ClaimedJob {
+		t.Helper()
+		job, err := s.ClaimJob(ctx, "test-worker", time.Minute)
+		check(err)
+		if job == nil || job.Kind != kind || job.CertificateID != cert {
+			t.Fatalf("expected %s, got %+v", kind, job)
+		}
+		return job
+	}
+	complete := func(job *ClaimedJob) { t.Helper(); check(s.CompleteJob(ctx, *job, "test-worker")) }
+	issue := func(job *ClaimedJob, days int) string {
+		t.Helper()
+		v := id.New()
+		check(s.SaveCertificateVersion(ctx, CertificateVersionMaterial{ID: v, CertificateID: cert, ExecutionID: job.ExecutionID, CertificateCiphertext: []byte("x"), ChainCiphertext: []byte("x"), PrivateKeyCiphertext: []byte("x"), Fingerprint: v, NotBefore: time.Now(), NotAfter: time.Now().AddDate(0, 0, days)}))
+		complete(job)
+		if job.Kind == "renew" {
+			site, err := s.GetDeploymentTarget(ctx, sites[0])
+			check(err)
+			if site.SyncStatus != "queued" || site.Verification != "" || site.CheckedAt != nil || site.InstalledUntil == nil {
+				t.Fatalf("new version inherited previous check: %+v", site)
+			}
+		}
+		seen := map[string]bool{}
+		for range sites {
+			d := claim("deploy")
+			if d.CertificateVersionID != v || seen[d.DeploymentTargetID] {
+				t.Fatalf("wrong delivery: %+v", d)
+			}
+			seen[d.DeploymentTargetID] = true
+			cfg, err := s.LoadDeploymentConfiguration(ctx, "", cert, d.DeploymentTargetID)
+			check(err)
+			check(s.MarkDeploymentSucceeded(ctx, cfg, "cloud-id", "verified"))
+			complete(d)
+		}
+		return v
+	}
+	v := issue(claim("issue"), 60)
+	scan := func(want int) {
+		t.Helper()
+		exec("UPDATE automation_tasks SET next_run_at=now()")
+		n, err := s.QueueDueAutomationTasks(ctx)
+		check(err)
+		if n != want {
+			t.Fatalf("queued %d, want %d", n, want)
+		}
+	}
+	scan(0)
+	exec("UPDATE certificate_versions SET not_after=now()+interval '10 days'")
+	scan(1)
+	scan(0)
+	renew := claim("renew")
+	if renew.CertificateVersionID != v || renew.AutomationTaskID != relations.Automations[0].ID || renew.AutomationRunID == "" {
+		t.Fatal("renewal lost its run or version")
+	}
+	newVersion := issue(renew, 90)
+	relations, err = s.GetCertificateRelations(ctx, cert)
+	check(err)
+	for _, site := range relations.Deployments {
+		if site.Fingerprint != newVersion || site.Verification != "verified" || site.VerifiedAt == nil {
+			t.Fatalf("incorrect status: %+v", site)
+		}
+	}
+	check(s.ChangeLifecycle(ctx, cert, "sync", sites[1]))
+	if !errors.Is(s.ChangeLifecycle(ctx, cert, "sync", sites[1]), ErrAutomationRunInProgress) {
+		t.Fatal("duplicate sync accepted")
+	}
+	complete(claim("deploy"))
+	check(s.ChangeLifecycle(ctx, cert, "detach", sites[1]))
+	check(s.ChangeLifecycle(ctx, cert, "attach", sites[1]))
+	complete(claim("deploy"))
+	check(s.ChangeLifecycle(ctx, cert, "disable", ""))
+	check(s.ChangeLifecycle(ctx, cert, "enable", ""))
+	relations, err = s.GetCertificateRelations(ctx, cert)
+	check(err)
+	if len(relations.Automations) != 1 || !relations.Automations[0].Enabled {
+		t.Fatal("renewal was not reused")
+	}
+
+	// Simulate an existing multi-target policy with a standalone target.
+	check(s.ChangeLifecycle(ctx, cert, "detach", sites[0]))
+	legacy := id.New()
+	check(s.CreateAutomationTask(ctx, legacy, domain.CreateAutomationTaskInput{
+		Name: "legacy", CertificateID: cert, ActionType: "deploy_alb", DeploymentTargetIDs: sites[:1], Enabled: true, IntervalMinutes: 1440,
+	}))
+	list, err := s.ListCertificates(ctx)
+	check(err)
+	if len(list) != 1 || list[0].SiteCount != 2 || !list[0].AutoRenew {
+		t.Fatalf("legacy bindings not visible: %+v", list)
+	}
+	exec("UPDATE certificate_versions SET not_after=now()+interval '1 day'")
+	exec("UPDATE automation_tasks SET next_run_at=now()")
+	exec("ALTER TABLE jobs ADD CONSTRAINT force_renew_error CHECK(kind!='renew') NOT VALID")
+	n, err := s.QueueDueAutomationTasks(ctx)
+	if err == nil || n != 1 {
+		t.Fatalf("failure must not suppress delivery: n=%d err=%v", n, err)
+	}
+	exec("ALTER TABLE jobs DROP CONSTRAINT force_renew_error")
+	delivery := claim("deploy")
+	if delivery.AutomationTaskID != legacy || delivery.CertificateVersionID != newVersion {
+		t.Fatalf("incorrect legacy task: %+v", delivery)
+	}
+	complete(delivery)
+	check(s.ChangeLifecycle(ctx, cert, "detach", sites[0]))
+	scan(1)
+	exec("UPDATE jobs SET status='waiting_user' WHERE kind='renew' AND status='queued'")
+	scan(0)
+
+	exec("UPDATE jobs SET status='cancelled' WHERE status='waiting_user'")
+	scan(1)
+	retry := claim("renew")
+	delay := time.Minute
+	_, err = s.FailJob(ctx, *retry, "test-worker", JobFailure{Code: "timeout", Message: "test"}, &delay)
+	check(err)
+	check(s.ChangeLifecycle(ctx, cert, "disable", ""))
+	current, err := s.GetCertificate(ctx, cert)
+	check(err)
+	if current.Status != "issued" || current.AutoRenew {
+		t.Fatalf("cancelled retry left invalid certificate status: %+v", current)
+	}
+	if n, err := s.QueuedJobCount(ctx); err != nil || n != 0 {
+		t.Fatalf("disabled renewal still queued: %d %v", n, err)
+	}
+	if err := s.DeleteCertificate(ctx, cert); !errors.Is(err, ErrResourceInUse) {
+		t.Fatalf("deleted with linked site: %v", err)
+	}
+	manual := input
+	manual.ValidationMode, manual.DefaultDNSAccountID, manual.AutoRenew = "manual", "", false
+	check(s.ChangeLifecycle(ctx, cert, "enable", ""))
+	check(s.UpdateCertificate(ctx, cert, manual))
+	current, err = s.GetCertificate(ctx, cert)
+	check(err)
+	if current.AutoRenew || current.SiteCount != 1 || !errors.Is(s.ChangeLifecycle(ctx, cert, "enable", ""), ErrManualRenewal) {
+		t.Fatal("switching to manual DNS lost the site or kept automatic renewal")
+	}
+	policy := domain.CreateAutomationTaskInput{Name: "manual-dns", CertificateID: cert, Enabled: true, IntervalMinutes: 60, ActionType: "renew_certificate"}
+	if !errors.Is(s.CreateAutomationTask(ctx, id.New(), policy), ErrManualRenewal) || !errors.Is(s.UpdateAutomationTask(ctx, relations.Automations[0].ID, policy), ErrManualRenewal) {
+		t.Fatal("advanced policy bypassed manual DNS restriction")
+	}
+	check(s.ChangeLifecycle(ctx, cert, "detach", sites[1]))
+	check(s.DeleteCertificate(ctx, cert))
+}
+
+func TestMigrateV100Sites(t *testing.T) {
+	ctx := context.Background()
+	dsn := testdb.Schema(t)
+	s, err := New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := s.pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// v1.0.0 shipped migrations 001 through 023.
+	files, err := migrationsFS.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		if file.Name() >= "024" {
+			break
+		}
+		sql, err := migrationsFS.ReadFile("migrations/" + file.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec(string(sql))
+	}
+	exec("CREATE TABLE schema_migrations(version bigint primary key,dirty boolean not null); INSERT INTO schema_migrations VALUES(23,false)")
+	user, cert, cloud, task, manual, auto := id.New(), id.New(), id.New(), id.New(), id.New(), id.New()
+	exec(`INSERT INTO users(id,email,password_hash,role) VALUES($1,'legacy@example.org','unused','user')`, user)
+	exec(`INSERT INTO certificates(id,name,key_algorithm,challenge_type,status,owner_user_id) VALUES($1,'legacy','ecdsa_p256','dns_01','pending',$2)`, cert, user)
+	exec(`INSERT INTO cloud_credentials(id,name,provider,credential_hint,status,owner_user_id) VALUES($1,'cloud','aliyun','','active',$2)`, cloud, user)
+	for _, site := range []string{manual, auto} {
+		exec(`INSERT INTO deployment_targets(id,name,type,cloud_credential_id,config,status,owner_user_id)
+		 VALUES($1,$2,'aliyun_alb',$3,jsonb_build_object('listener_id',$2::text),'active',$4)`, site, site, cloud, user)
+	}
+	exec(`INSERT INTO certificate_deployments(id,certificate_id,deployment_target_id,auto_deploy,owner_user_id)
+	 VALUES($1,$2,$3,false,$4)`, id.New(), cert, manual, user)
+	exec(`INSERT INTO automation_tasks(id,name,certificate_id,action_type,interval_minutes,owner_user_id)
+	 VALUES($1,'existing',$2,'deploy_alb',120,$3)`, task, cert, user)
+	exec(`INSERT INTO automation_task_targets(automation_task_id,deployment_target_id) VALUES($1,$2)`, task, auto)
+	for range 2 {
+		if err := s.Migrate(ctx, dsn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx = WithActor(ctx, Actor{ID: user, Role: "user"})
+	r, err := s.GetCertificateRelations(ctx, cert)
+	if err != nil || len(r.Automations) != 1 || r.Automations[0].ID != task || len(r.Deployments) != 2 {
+		t.Fatalf("upgrade changed bindings: %+v %v", r, err)
+	}
+	for _, d := range r.Deployments {
+		if d.AutoDeploy != (d.TargetID == auto) || d.Verification != "" {
+			t.Fatalf("changed delivery policy: %+v", d)
+		}
+	}
+	other := WithActor(ctx, Actor{ID: id.New(), Role: "user"})
+	if visible, err := s.ListCertificates(other); err != nil || len(visible) != 0 {
+		t.Fatalf("owner isolation lost: %+v %v", visible, err)
+	}
+	if err := s.ChangeLifecycle(other, cert, "detach", auto); err == nil {
+		t.Fatal("different owner detached site")
+	}
+}

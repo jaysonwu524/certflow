@@ -131,6 +131,9 @@ func (c *Client) ReplaceDefaultCertificate(ctx context.Context, credentials Cred
 		params.Set(position+"CertificateId", existing.CertificateID)
 		isDefault := existing.IsDefault
 		if existing.IsDefault {
+			if existing.CertificateID == certificateID {
+				return nil
+			}
 			params.Set(position+"CertificateId", certificateID)
 			defaultFound = true
 			isDefault = true

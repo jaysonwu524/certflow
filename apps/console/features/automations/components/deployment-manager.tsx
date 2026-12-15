@@ -24,18 +24,22 @@ import type {
 } from "@/lib/api";
 
 type ActionType = "renew_certificate" | "upload_ssl" | "deploy_alb";
-const actionLabels: Record<ActionType, string> = {
-  renew_certificate: "定期续期证书",
-  upload_ssl: "上传云证书平台",
-  deploy_alb: "ALB 配置更新",
-};
+function taskLabels(zh: boolean): Record<ActionType, string> {
+  return {
+    renew_certificate: zh ? "定期续期证书" : "Scheduled renewal",
+    upload_ssl: zh ? "上传云证书平台" : "Upload to Certificate Management",
+    deploy_alb: zh ? "ALB 配置更新" : "Update ALB",
+  };
+}
 
-const albOperationLabels: Record<string, string> = {
-  describe_regions: "读取 ALB 地域",
-  list_load_balancers: "读取 ALB 列表",
-  get_load_balancer: "读取 ALB 属性",
-  list_listeners: "读取监听器列表",
-};
+function operationLabels(zh: boolean): Record<string, string> {
+  return {
+    describe_regions: zh ? "读取 ALB 地域" : "List ALB regions",
+    list_load_balancers: zh ? "读取 ALB 列表" : "List load balancers",
+    get_load_balancer: zh ? "读取 ALB 属性" : "Read ALB attributes",
+    list_listeners: zh ? "读取监听器列表" : "List listeners",
+  };
+}
 
 class ALBPermissionError extends Error {
   constructor(
@@ -60,7 +64,10 @@ export function DeploymentManager({
   initialAutomations: AutomationTask[];
 }) {
   const router = useRouter();
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const zh = locale === "zh-CN";
+  const actionLabels = useMemo(() => taskLabels(zh), [zh]);
+  const albOperationLabels = operationLabels(zh);
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const targets = initialTargets;
@@ -139,7 +146,7 @@ export function DeploymentManager({
         .toLowerCase()
         .includes(query),
     );
-  }, [automationQuery, automations]);
+  }, [automationQuery, automations, actionLabels]);
   const automationPageCount = Math.max(1, Math.ceil(visibleAutomations.length / automationPageSize));
   const currentAutomationPage = Math.min(automationPage, automationPageCount);
   const paginatedAutomations = visibleAutomations.slice(
@@ -204,7 +211,11 @@ export function DeploymentManager({
 
     void fetch(`/api/cloud-credentials/${credentialId}/alb/regions`, { signal: controller.signal })
       .then(async (response) =>
-        response.ok ? response.json() : Promise.reject(await readALBError(response, "无法读取阿里云地域")),
+        response.ok
+          ? response.json()
+          : Promise.reject(
+              await readALBError(response, zh ? "无法读取阿里云地域" : "Could not load Aliyun regions"),
+            ),
       )
       .then((body) => {
         if (!controller.signal.aborted) setRegions(body.data ?? []);
@@ -215,11 +226,17 @@ export function DeploymentManager({
           showALBPermissionError(requestError);
           return;
         }
-        setError(requestError instanceof Error ? requestError.message : "无法读取阿里云地域");
+        setError(
+          requestError instanceof Error
+            ? requestError.message
+            : zh
+              ? "无法读取阿里云地域"
+              : "Could not load Aliyun regions",
+        );
       });
 
     return () => controller.abort();
-  }, [credentialId]);
+  }, [credentialId, zh]);
 
   useEffect(() => {
     if (!credentialId || !regionId) return;
@@ -228,7 +245,11 @@ export function DeploymentManager({
 
     void fetch(url, { signal: controller.signal })
       .then(async (response) =>
-        response.ok ? response.json() : Promise.reject(await readALBError(response, "无法读取 ALB")),
+        response.ok
+          ? response.json()
+          : Promise.reject(
+              await readALBError(response, zh ? "无法读取 ALB" : "Could not load load balancers"),
+            ),
       )
       .then((body) => {
         if (!controller.signal.aborted) setLoadBalancers(body.data ?? []);
@@ -239,11 +260,17 @@ export function DeploymentManager({
           showALBPermissionError(requestError);
           return;
         }
-        setError(requestError instanceof Error ? requestError.message : "无法读取 ALB");
+        setError(
+          requestError instanceof Error
+            ? requestError.message
+            : zh
+              ? "无法读取 ALB"
+              : "Could not load load balancers",
+        );
       });
 
     return () => controller.abort();
-  }, [credentialId, regionId]);
+  }, [credentialId, regionId, zh]);
 
   useEffect(() => {
     if (!credentialId || !regionId || !loadBalancerId) return;
@@ -252,7 +279,9 @@ export function DeploymentManager({
 
     void fetch(url, { signal: controller.signal })
       .then(async (response) =>
-        response.ok ? response.json() : Promise.reject(await readALBError(response, "无法读取监听器")),
+        response.ok
+          ? response.json()
+          : Promise.reject(await readALBError(response, zh ? "无法读取监听器" : "Could not load listeners")),
       )
       .then((body) => {
         if (!controller.signal.aborted) setListeners(body.data ?? []);
@@ -263,18 +292,28 @@ export function DeploymentManager({
           showALBPermissionError(requestError);
           return;
         }
-        setError(requestError instanceof Error ? requestError.message : "无法读取监听器");
+        setError(
+          requestError instanceof Error
+            ? requestError.message
+            : zh
+              ? "无法读取监听器"
+              : "Could not load listeners",
+        );
       });
 
     return () => controller.abort();
-  }, [credentialId, regionId, loadBalancerId]);
+  }, [credentialId, regionId, loadBalancerId, zh]);
 
   useEffect(() => {
     if (!automationDetail) return;
     const controller = new AbortController();
     const automationID = automationDetail.id;
     void fetch(`/api/automations/${automationID}/runs`, { signal: controller.signal })
-      .then((response) => (response.ok ? response.json() : Promise.reject(new Error("无法读取运行记录"))))
+      .then((response) =>
+        response.ok
+          ? response.json()
+          : Promise.reject(new Error(zh ? "无法读取运行记录" : "Could not load run history")),
+      )
       .then((body) => {
         if (!controller.signal.aborted) {
           setAutomationRuns(body.data ?? []);
@@ -288,7 +327,7 @@ export function DeploymentManager({
         }
       });
     return () => controller.abort();
-  }, [automationDetail]);
+  }, [automationDetail, zh]);
 
   function handleCredentialChange(nextCredentialId: string) {
     setCredentialId(nextCredentialId);
@@ -323,28 +362,32 @@ export function DeploymentManager({
     setPending(true);
     setError("");
     if (!taskName.trim()) {
-      setError("请输入任务名称");
+      setError(zh ? "请输入任务名称" : "Enter a task name");
       setPending(false);
       return;
     }
     if (!certificateId) {
-      setError("请选择证书");
+      setError(zh ? "请选择证书" : "Select a certificate");
       setPending(false);
       return;
     }
     if (actionType === "upload_ssl" && !uploadCredentialID) {
-      setError("请选择用于上传 SSL 证书的阿里云凭证");
+      setError(zh ? "请选择用于上传 SSL 证书的阿里云凭证" : "Choose an Aliyun credential for upload");
       setPending(false);
       return;
     }
     const shouldConfigureInlineTarget = actionType === "deploy_alb" && !useExistingTargets;
     if (shouldConfigureInlineTarget && (!credentialId || !regionId || !loadBalancerId || !listenerId)) {
-      setError("请完整填写 ALB 配置");
+      setError(zh ? "请完整填写 ALB 配置" : "Complete the ALB settings");
       setPending(false);
       return;
     }
     if (actionType === "deploy_alb" && useExistingTargets && selectedTargetIDs.length === 0) {
-      setError("请选择至少一个已配置的 ALB 目标，或改为直接配置监听器");
+      setError(
+        zh
+          ? "请选择至少一个已配置的 ALB 目标，或改为直接配置监听器"
+          : "Select at least one existing ALB target or configure a listener",
+      );
       setPending(false);
       return;
     }
@@ -368,7 +411,7 @@ export function DeploymentManager({
       },
     );
     if (!response.ok) {
-      setError(await readError(response, "无法创建自动化任务"));
+      setError(await readError(response, zh ? "无法创建自动化任务" : "Could not save the automation"));
       setPending(false);
       return;
     }
@@ -383,7 +426,7 @@ export function DeploymentManager({
     try {
       const response = await fetch(`/api/automations/${id}/run`, { method: "POST" });
       if (!response.ok) {
-        setError(await readError(response, "无法立即执行自动化任务"));
+        setError(await readError(response, zh ? "无法立即执行自动化任务" : "Could not start the task"));
         return false;
       }
       const body = (await response.json().catch(() => ({ status: "queued" }))) as {
@@ -400,7 +443,7 @@ export function DeploymentManager({
       router.refresh();
       return true;
     } catch {
-      setError("无法立即执行自动化任务");
+      setError(zh ? "无法立即执行自动化任务" : "Could not start the task");
       return false;
     } finally {
       setPending(false);
@@ -425,7 +468,7 @@ export function DeploymentManager({
         }),
       });
       if (!response.ok) {
-        setError(await readError(response, "无法更新任务状态"));
+        setError(await readError(response, zh ? "无法更新任务状态" : "Could not update task status"));
         return;
       }
       setAutomations((items) =>
@@ -435,7 +478,7 @@ export function DeploymentManager({
       );
       router.refresh();
     } catch {
-      setError("无法更新任务状态");
+      setError(zh ? "无法更新任务状态" : "Could not update task status");
     } finally {
       setPending(false);
     }
@@ -452,7 +495,7 @@ export function DeploymentManager({
     setError("");
     const response = await fetch(`/api/automations/${confirmDelete.id}`, { method: "DELETE" });
     if (!response.ok) {
-      setError(await readError(response, "无法删除资源"));
+      setError(await readError(response, zh ? "无法删除资源" : "Could not delete the resource"));
       setPending(false);
       return;
     }
@@ -474,26 +517,28 @@ export function DeploymentManager({
         <div className="resource-operation-bar">
           <Button variant="tertiary" size="sm" onPress={() => router.refresh()}>
             <RefreshCw size={15} />
-            刷新
+            {zh ? "刷新" : "Refresh"}
           </Button>
           <Dropdown>
             <Button
               className="automation-create-button"
               size="sm"
               variant="primary"
-              aria-label="新建自动化任务"
+              aria-label={zh ? "新建自动化任务" : "Create automation"}
             >
               <Plus size={15} />
-              新建任务
+              {zh ? "新建任务" : "New task"}
             </Button>
             <Dropdown.Popover placement="bottom end">
               <Dropdown.Menu
                 onAction={(key) => openNewAutomation(String(key) as ActionType)}
-                aria-label="选择自动化任务类型"
+                aria-label={zh ? "选择自动化任务类型" : "Choose a task type"}
               >
-                <Dropdown.Item id="renew_certificate">证书续期</Dropdown.Item>
-                <Dropdown.Item id="upload_ssl">上传云证书平台</Dropdown.Item>
-                <Dropdown.Item id="deploy_alb">ALB 配置更新</Dropdown.Item>
+                <Dropdown.Item id="renew_certificate">{zh ? "证书续期" : "Renew certificate"}</Dropdown.Item>
+                <Dropdown.Item id="upload_ssl">
+                  {zh ? "上传云证书平台" : "Upload to Certificate Management"}
+                </Dropdown.Item>
+                <Dropdown.Item id="deploy_alb">ALB {zh ? "配置更新" : "Update ALB"}</Dropdown.Item>
               </Dropdown.Menu>
             </Dropdown.Popover>
           </Dropdown>
@@ -502,13 +547,15 @@ export function DeploymentManager({
           <div className="resource-search">
             <Search size={15} aria-hidden="true" />
             <Input
-              aria-label="搜索自动化任务"
+              aria-label={zh ? "搜索自动化任务" : "Search automations"}
               value={automationQuery}
               onChange={(event) => {
                 setAutomationQuery(event.target.value);
                 setAutomationPage(1);
               }}
-              placeholder="搜索任务、证书、动作或状态"
+              placeholder={
+                zh ? "搜索任务、证书、动作或状态" : "Search tasks, certificates, actions or status"
+              }
             />
           </div>
         </div>
@@ -517,17 +564,25 @@ export function DeploymentManager({
         {automations.length === 0 ? (
           <ResourceEmptyState
             icon={RotateCw}
-            title="尚未配置自动化任务"
-            description="创建任务后，可定期续期证书、上传云证书平台或更新 ALB。"
+            title={zh ? "尚未配置自动化任务" : "No automation tasks"}
+            description={
+              zh
+                ? "创建任务后，可定期续期证书、上传云证书平台或更新 ALB。"
+                : "Create tasks to renew certificates, upload them or update ALB."
+            }
           />
         ) : null}
         {automations.length > 0 && visibleAutomations.length === 0 ? (
           <ResourceEmptyState
             icon={Search}
-            title="没有匹配的自动化任务"
-            description="试试调整任务、证书、动作或状态关键词。"
+            title={zh ? "没有匹配的自动化任务" : "No matching tasks"}
+            description={
+              zh
+                ? "试试调整任务、证书、动作或状态关键词。"
+                : "Try a different task, certificate, action or status."
+            }
             primaryAction={{
-              label: "清除搜索",
+              label: zh ? "清除搜索" : "Clear search",
               onPress: () => {
                 setAutomationQuery("");
                 setAutomationPage(1);
@@ -565,13 +620,25 @@ export function DeploymentManager({
       <ResourceModal
         isOpen={automationOpen}
         onOpenChange={(isOpen) => (isOpen ? setAutomationOpen(true) : closeAutomationEditor())}
-        title={editingAutomationId ? `编辑${actionLabels[actionType]}` : actionLabels[actionType]}
+        title={
+          editingAutomationId
+            ? zh
+              ? `编辑${actionLabels[actionType]}`
+              : `Edit ${actionLabels[actionType]}`
+            : actionLabels[actionType]
+        }
         description={
           actionType === "renew_certificate"
-            ? "按设定周期检查证书续期窗口。"
+            ? zh
+              ? "按设定周期检查证书续期窗口。"
+              : "Check whether the certificate is due for renewal on a schedule."
             : actionType === "upload_ssl"
-              ? "证书更新后会自动上传至云证书平台。"
-              : "证书更新后会自动上传并更新所选 ALB 监听器。"
+              ? zh
+                ? "证书更新后会自动上传至云证书平台。"
+                : "Automatically upload new versions to Certificate Management."
+              : zh
+                ? "证书更新后会自动上传并更新所选 ALB 监听器。"
+                : "Automatically upload new versions and update the selected ALB listeners."
         }
         headerIcon={<RotateCw size={20} />}
         size="wide"
@@ -579,7 +646,7 @@ export function DeploymentManager({
         <form className="drawer-form" onSubmit={createAutomation}>
           <div className="field-grid">
             <div className="field field-wide">
-              <label htmlFor="automation-name">任务名称</label>
+              <label htmlFor="automation-name">{zh ? "任务名称" : "Task name"}</label>
               <Input
                 id="automation-name"
                 value={taskName}
@@ -588,12 +655,12 @@ export function DeploymentManager({
               />
             </div>
             <div className="field">
-              <label htmlFor="automation-certificate">证书</label>
+              <label htmlFor="automation-certificate">{zh ? "证书" : "Certificate"}</label>
               <Select
                 id="automation-certificate"
                 selectedKey={certificateId || null}
                 onSelectionChange={(key) => setCertificateId(String(key))}
-                placeholder="选择证书"
+                placeholder={zh ? "选择证书" : "Select certificate"}
               >
                 <Select.Trigger>
                   <Select.Value />
@@ -601,7 +668,11 @@ export function DeploymentManager({
                 <Select.Popover>
                   <ListBox>
                     {certificates.map((item) => (
-                      <ListBox.Item id={item.id} key={item.id}>
+                      <ListBox.Item
+                        id={item.id}
+                        key={item.id}
+                        isDisabled={actionType === "renew_certificate" && item.validationMode === "manual"}
+                      >
                         {item.name}
                       </ListBox.Item>
                     ))}
@@ -611,7 +682,13 @@ export function DeploymentManager({
             </div>
             <div className="field">
               <label htmlFor="automation-interval">
-                {actionType === "renew_certificate" ? "检查周期" : "同步周期"}
+                {actionType === "renew_certificate"
+                  ? zh
+                    ? "检查周期"
+                    : "Check interval"
+                  : zh
+                    ? "同步周期"
+                    : "Sync interval"}
               </label>
               <Select
                 id="automation-interval"
@@ -623,28 +700,32 @@ export function DeploymentManager({
                 </Select.Trigger>
                 <Select.Popover>
                   <ListBox>
-                    <ListBox.Item id="60">每小时</ListBox.Item>
-                    <ListBox.Item id="360">每 6 小时</ListBox.Item>
-                    <ListBox.Item id="720">每 12 小时</ListBox.Item>
-                    <ListBox.Item id="1440">每天</ListBox.Item>
-                    <ListBox.Item id="10080">每周</ListBox.Item>
+                    <ListBox.Item id="60">{zh ? "每小时" : "Hourly"}</ListBox.Item>
+                    <ListBox.Item id="360">{zh ? "每 6 小时" : "Every 6 hours"}</ListBox.Item>
+                    <ListBox.Item id="720">{zh ? "每 12 小时" : "Every 12 hours"}</ListBox.Item>
+                    <ListBox.Item id="1440">{zh ? "每天" : "Daily"}</ListBox.Item>
+                    <ListBox.Item id="10080">{zh ? "每周" : "Weekly"}</ListBox.Item>
                   </ListBox>
                 </Select.Popover>
               </Select>
               <span className="field-help">
                 {actionType === "renew_certificate"
-                  ? "到达续期窗口才会发起签发；未到窗口时仅记录本次检查。"
-                  : "会校验当前证书版本并同步云证书或 ALB 配置；证书更新时仍会立即触发。"}
+                  ? zh
+                    ? "到达续期窗口才会发起签发；未到窗口时仅记录本次检查。"
+                    : "Issue only within the renewal window. Earlier checks are logged."
+                  : zh
+                    ? "会校验当前证书版本并同步云证书或 ALB 配置；证书更新时仍会立即触发。"
+                    : "Check and sync the current version on a schedule and whenever a new version is issued."}
               </span>
             </div>
             {actionType === "upload_ssl" ? (
               <div className="field field-wide">
-                <label htmlFor="upload-credential">阿里云凭证</label>
+                <label htmlFor="upload-credential">{zh ? "阿里云凭证" : "Aliyun credential"}</label>
                 <Select
                   id="upload-credential"
                   selectedKey={uploadCredentialID || null}
                   onSelectionChange={(key) => setUploadCredentialID(String(key))}
-                  placeholder="选择用于上传的阿里云凭证"
+                  placeholder={zh ? "选择用于上传的阿里云凭证" : "Select an upload credential"}
                 >
                   <Select.Trigger>
                     <Select.Value />
@@ -665,8 +746,12 @@ export function DeploymentManager({
               <>
                 {editingAutomationId ? (
                   <div className="field field-wide">
-                    <span className="field-label">已配置 ALB 目标</span>
-                    <div className="target-picker" role="group" aria-label="选择 ALB 目标">
+                    <span className="field-label">{zh ? "已配置 ALB 目标" : "Existing ALB targets"}</span>
+                    <div
+                      className="target-picker"
+                      role="group"
+                      aria-label={zh ? "选择 ALB 目标" : "Select ALB targets"}
+                    >
                       {targets.map((target) => (
                         <Checkbox
                           className="target-option"
@@ -693,7 +778,9 @@ export function DeploymentManager({
                       ))}
                     </div>
                     <span className="field-help">
-                      编辑时只能关联已有目标，避免修改被其他任务复用的监听器配置。
+                      {zh
+                        ? "编辑时只能关联已有目标，避免修改被其他任务复用的监听器配置。"
+                        : "Select existing targets when editing to preserve listeners used by other tasks."}
                     </span>
                   </div>
                 ) : (
@@ -712,8 +799,12 @@ export function DeploymentManager({
                               <Checkbox.Indicator />
                             </Checkbox.Control>
                             <span>
-                              使用已配置的 ALB 目标
-                              <small>不使用时，以下配置会直接创建或复用对应监听器目标。</small>
+                              {zh ? "使用已配置的 ALB 目标" : "Use existing ALB targets"}
+                              <small>
+                                {zh
+                                  ? "不使用时，以下配置会直接创建或复用对应监听器目标。"
+                                  : "Otherwise, create or reuse the listener below."}
+                              </small>
                             </span>
                           </Checkbox.Content>
                         </Checkbox>
@@ -721,8 +812,12 @@ export function DeploymentManager({
                     ) : null}
                     {useExistingTargets ? (
                       <div className="field field-wide">
-                        <span className="field-label">已配置 ALB 目标</span>
-                        <div className="target-picker" role="group" aria-label="选择 ALB 目标">
+                        <span className="field-label">{zh ? "已配置 ALB 目标" : "Existing ALB targets"}</span>
+                        <div
+                          className="target-picker"
+                          role="group"
+                          aria-label={zh ? "选择 ALB 目标" : "Select ALB targets"}
+                        >
                           {targets.map((target) => (
                             <Checkbox
                               className="target-option"
@@ -754,12 +849,14 @@ export function DeploymentManager({
                     ) : (
                       <>
                         <div className="field">
-                          <label htmlFor="automation-alb-credential">云凭证</label>
+                          <label htmlFor="automation-alb-credential">
+                            {zh ? "云凭证" : "Cloud credential"}
+                          </label>
                           <Select
                             id="automation-alb-credential"
                             selectedKey={credentialId || null}
                             onSelectionChange={(key) => handleCredentialChange(String(key))}
-                            placeholder="选择阿里云凭证"
+                            placeholder={zh ? "选择阿里云凭证" : "Select Aliyun credential"}
                           >
                             <Select.Trigger>
                               <Select.Value />
@@ -776,13 +873,21 @@ export function DeploymentManager({
                           </Select>
                         </div>
                         <div className="field">
-                          <label htmlFor="automation-alb-region">地域</label>
+                          <label htmlFor="automation-alb-region">{zh ? "地域" : "Region"}</label>
                           <Select
                             id="automation-alb-region"
                             selectedKey={regionId || null}
                             onSelectionChange={(key) => handleRegionChange(String(key))}
                             isDisabled={!regions.length}
-                            placeholder={credentialId ? "选择地域" : "请先选择云凭证"}
+                            placeholder={
+                              credentialId
+                                ? zh
+                                  ? "选择地域"
+                                  : "Select region"
+                                : zh
+                                  ? "请先选择云凭证"
+                                  : "Select a credential first"
+                            }
                           >
                             <Select.Trigger>
                               <Select.Value />
@@ -805,7 +910,15 @@ export function DeploymentManager({
                             selectedKey={loadBalancerId || null}
                             onSelectionChange={(key) => handleLoadBalancerChange(String(key))}
                             isDisabled={!loadBalancers.length}
-                            placeholder={regionId ? "选择 ALB" : "请先选择地域"}
+                            placeholder={
+                              regionId
+                                ? zh
+                                  ? "选择 ALB"
+                                  : "Select ALB"
+                                : zh
+                                  ? "请先选择地域"
+                                  : "Select a region first"
+                            }
                           >
                             <Select.Trigger>
                               <Select.Value />
@@ -822,13 +935,23 @@ export function DeploymentManager({
                           </Select>
                         </div>
                         <div className="field">
-                          <label htmlFor="automation-alb-listener">HTTPS / QUIC 监听器</label>
+                          <label htmlFor="automation-alb-listener">
+                            HTTPS / QUIC {zh ? "监听器" : "HTTPS / QUIC listener"}
+                          </label>
                           <Select
                             id="automation-alb-listener"
                             selectedKey={listenerId || null}
                             onSelectionChange={(key) => setListenerId(String(key))}
                             isDisabled={!listeners.length}
-                            placeholder={loadBalancerId ? "选择监听器" : "请先选择 ALB"}
+                            placeholder={
+                              loadBalancerId
+                                ? zh
+                                  ? "选择监听器"
+                                  : "Select listener"
+                                : zh
+                                  ? "请先选择 ALB"
+                                  : "Select an ALB first"
+                            }
                           >
                             <Select.Trigger>
                               <Select.Value />
@@ -849,8 +972,10 @@ export function DeploymentManager({
                           </Select>
                         </div>
                         <p className="field-help field-wide">
-                          地域读取需要 <code>alb:DescribeRegions</code>
-                          ；保存时会验证监听器，并自动创建或复用该监听器目标。
+                          {zh ? "地域读取需要" : "Listing regions requires"} <code>alb:DescribeRegions</code>
+                          {zh
+                            ? "；保存时会验证监听器，并自动创建或复用该监听器目标。"
+                            : ". Saving verifies the listener and creates or reuses its target."}
                         </p>
                       </>
                     )}
@@ -865,8 +990,12 @@ export function DeploymentManager({
                     <Checkbox.Indicator />
                   </Checkbox.Control>
                   <span>
-                    启用此任务
-                    <small>暂停后不会触发新运行，已在执行的任务会继续完成。</small>
+                    {zh ? "启用此任务" : "Enable task"}
+                    <small>
+                      {zh
+                        ? "暂停后不会触发新运行，已在执行的任务会继续完成。"
+                        : "Pausing stops new runs. Active runs continue."}
+                    </small>
                   </span>
                 </Checkbox.Content>
               </Checkbox>
@@ -877,7 +1006,7 @@ export function DeploymentManager({
             <ModalCancelButton onPress={closeAutomationEditor} />
             <Button type="submit" variant="primary" isDisabled={pending}>
               <RotateCw size={16} />
-              {pending ? "正在保存" : "保存任务"}
+              {pending ? (zh ? "正在保存" : "Saving…") : zh ? "保存任务" : "Save task"}
             </Button>
           </div>
         </form>
@@ -885,67 +1014,87 @@ export function DeploymentManager({
       <ResourceModal
         isOpen={Boolean(automationDetail)}
         onOpenChange={(isOpen) => !isOpen && closeAutomationDetail()}
-        title={automationDetail?.name ?? "自动化任务详情"}
-        description="查看任务配置、最近状态和执行影响范围"
+        title={automationDetail?.name ?? (zh ? "自动化任务详情" : "Task details")}
+        description={
+          zh
+            ? "查看任务配置、最近状态和执行影响范围"
+            : "Review configuration, recent status and affected resources"
+        }
         headerIcon={<RotateCw size={20} />}
       >
         {automationDetail ? (
           <div className="resource-detail">
             <dl className="resource-details">
               <div>
-                <dt>证书</dt>
+                <dt>{zh ? "证书" : "Certificate"}</dt>
                 <dd>{automationDetail.certificateName}</dd>
               </div>
               <div>
-                <dt>动作</dt>
+                <dt>{zh ? "动作" : "Action"}</dt>
                 <dd>{actionLabels[automationDetail.actionType]}</dd>
               </div>
               <div>
-                <dt>周期</dt>
+                <dt>{zh ? "周期" : "Interval"}</dt>
                 <dd>
                   {automationDetail.actionType === "renew_certificate"
-                    ? formatInterval(automationDetail.intervalMinutes)
-                    : `每 ${formatInterval(automationDetail.intervalMinutes)} 同步（证书更新时立即触发）`}
+                    ? formatInterval(automationDetail.intervalMinutes, locale)
+                    : zh
+                      ? `每 ${formatInterval(automationDetail.intervalMinutes, locale)} 同步（证书更新时立即触发）`
+                      : `Sync every ${formatInterval(automationDetail.intervalMinutes, locale)} and after issuance`}
                 </dd>
               </div>
               <div>
-                <dt>状态</dt>
+                <dt>{zh ? "状态" : "Status"}</dt>
                 <dd>
                   <StatusTag status={automationDetail.lastStatus} />
                 </dd>
               </div>
               <div>
-                <dt>任务状态</dt>
+                <dt>{zh ? "任务状态" : "Task status"}</dt>
                 <dd>
                   <StatusTag status={automationDetail.enabled ? "active" : "disabled"} />
                 </dd>
               </div>
               <div>
-                <dt>{automationDetail.actionType === "renew_certificate" ? "下次检查" : "下次同步"}</dt>
-                <dd>{formatDateTime(automationDetail.nextRunAt)}</dd>
+                <dt>
+                  {automationDetail.actionType === "renew_certificate"
+                    ? zh
+                      ? "下次检查"
+                      : "Next check"
+                    : zh
+                      ? "下次同步"
+                      : "Next sync"}
+                </dt>
+                <dd>{formatDateTime(automationDetail.nextRunAt, locale)}</dd>
               </div>
               <div>
-                <dt>目标数量</dt>
+                <dt>{zh ? "目标数量" : "Target count"}</dt>
                 <dd>{automationDetail.targetCount}</dd>
               </div>
               {automationDetail.lastError ? (
                 <div className="certificate-detail-wide">
-                  <dt>最近错误</dt>
-                  <dd className="table-error">{translateErrorCode(automationDetail.lastErrorCode, automationDetail.lastError, t)}</dd>
+                  <dt>{zh ? "最近错误" : "Latest error"}</dt>
+                  <dd className="table-error">
+                    {translateErrorCode(automationDetail.lastErrorCode, automationDetail.lastError, t)}
+                  </dd>
                 </div>
               ) : null}
             </dl>
             <div className="automation-run-history">
               <div className="automation-run-history-heading">
-                <strong>最近运行</strong>
+                <strong>{zh ? "最近运行" : "Recent runs"}</strong>
                 <span>
                   {loadedRunsAutomationID === automationDetail.id
-                    ? `${automationRuns.length} 条`
-                    : "正在加载"}
+                    ? zh
+                      ? `${automationRuns.length} 条`
+                      : `${automationRuns.length}`
+                    : zh
+                      ? "正在加载"
+                      : "Loading…"}
                 </span>
               </div>
               {automationRuns.length === 0 && loadedRunsAutomationID === automationDetail.id ? (
-                <p>暂无运行记录。</p>
+                <p>{zh ? "暂无运行记录。" : "No runs yet."}</p>
               ) : null}
               {loadedRunsAutomationID === automationDetail.id
                 ? automationRuns.map((run) => (
@@ -953,27 +1102,37 @@ export function DeploymentManager({
                       <div>
                         <strong>
                           {run.triggerType === "manual"
-                            ? "手动执行"
+                            ? zh
+                              ? "手动执行"
+                              : "Manual"
                             : run.triggerType === "scheduler"
-                              ? "定时检查"
-                              : "证书更新"}
+                              ? zh
+                                ? "定时检查"
+                                : "Scheduled"
+                              : zh
+                                ? "证书更新"
+                                : "Certificate update"}
                         </strong>
-                        <span>{formatDateTime(run.createdAt)}</span>
+                        <span>{formatDateTime(run.createdAt, locale)}</span>
                       </div>
                       <div>
                         <span>
-                          {run.succeededJobs}/{run.totalJobs} 完成
+                          {run.succeededJobs}/{run.totalJobs} {zh ? "完成" : "complete"}
                         </span>
                         <StatusTag status={run.status === "partial_failed" ? "failed" : run.status} />
                       </div>
-                      {run.lastError ? <small className="table-error">{translateErrorCode(run.lastErrorCode, run.lastError, t)}</small> : null}
+                      {run.lastError ? (
+                        <small className="table-error">
+                          {translateErrorCode(run.lastErrorCode, run.lastError, t)}
+                        </small>
+                      ) : null}
                     </div>
                   ))
                 : null}
             </div>
             <div className="resource-detail-actions">
               <Button variant="secondary" onPress={() => editAutomation(automationDetail)}>
-                编辑
+                {zh ? "编辑" : "Edit"}
               </Button>
               <Button
                 variant="primary"
@@ -983,7 +1142,7 @@ export function DeploymentManager({
                   closeAutomationDetail();
                 }}
               >
-                立即执行
+                {zh ? "立即执行" : "Run now"}
               </Button>
               <Button
                 variant="danger"
@@ -995,7 +1154,7 @@ export function DeploymentManager({
                   })
                 }
               >
-                删除
+                {zh ? "删除" : "Delete"}
               </Button>
             </div>
           </div>
@@ -1005,13 +1164,17 @@ export function DeploymentManager({
         isOpen={Boolean(albPermissionError)}
         onOpenChange={(isOpen) => !isOpen && dismissALBPermissionError()}
         size="standard"
-        title="缺少阿里云 ALB 权限"
-        description="CertFlow 无法继续读取或更新该云凭证下的 ALB 资源。"
+        title={zh ? "缺少阿里云 ALB 权限" : "Missing ALB permissions"}
+        description={
+          zh
+            ? "CertFlow 无法继续读取或更新该云凭证下的 ALB 资源。"
+            : "CertFlow cannot read or update ALB resources with this credential."
+        }
         headerIcon={<AlertTriangle size={20} />}
         footer={
           <div className="form-actions">
             <Button variant="primary" onPress={dismissALBPermissionError}>
-              我已了解
+              {zh ? "我已了解" : "Got it"}
             </Button>
           </div>
         }
@@ -1020,18 +1183,23 @@ export function DeploymentManager({
           <div className="resource-detail">
             <dl className="resource-details">
               <div>
-                <dt>当前操作</dt>
-                <dd>{albOperationLabels[albPermissionError.operation] ?? "读取 ALB 资源"}</dd>
+                <dt>{zh ? "当前操作" : "Operation"}</dt>
+                <dd>
+                  {albOperationLabels[albPermissionError.operation] ??
+                    (zh ? "读取 ALB 资源" : "Read ALB resources")}
+                </dd>
               </div>
               <div>
-                <dt>所需 RAM 权限</dt>
+                <dt>{zh ? "所需 RAM 权限" : "Required RAM permissions"}</dt>
                 <dd>
                   <code>{albPermissionError.permission}</code>
                 </dd>
               </div>
             </dl>
             <p className="field-help">
-              请在阿里云 RAM 中为该 AccessKey 对应的用户或角色授予上述权限。完成 ALB 配置和证书部署还需要：
+              {zh
+                ? "请在阿里云 RAM 中为该 AccessKey 对应的用户或角色授予上述权限。完成 ALB 配置和证书部署还需要："
+                : "Grant these permissions to the user or role associated with this AccessKey in Aliyun RAM. ALB configuration and certificate deployment also require the following permissions."}
               <code>alb:DescribeRegions</code>、<code>alb:ListLoadBalancers</code>、
               <code>alb:GetLoadBalancerAttribute</code>、<code>alb:ListListeners</code>、
               <code>alb:GetListenerAttribute</code>、<code>alb:UpdateListenerAttribute</code>。
@@ -1043,15 +1211,19 @@ export function DeploymentManager({
         isOpen={Boolean(runConfirmation)}
         onOpenChange={(isOpen) => !isOpen && setRunConfirmation(null)}
         size="compact"
-        title="确认立即执行"
-        description="任务会立刻进入队列，并可能修改外部云资源。"
+        title={zh ? "确认立即执行" : "Run task now?"}
+        description={
+          zh
+            ? "任务会立刻进入队列，并可能修改外部云资源。"
+            : "This queues the task immediately and may change cloud resources."
+        }
         headerIcon={<Play size={20} />}
         footer={
           <div className="form-actions">
             <ModalCancelButton onPress={() => setRunConfirmation(null)} />
             <Button variant="primary" isDisabled={pending} onPress={() => void confirmRun()}>
               <Play size={16} />
-              {pending ? "正在排队" : "确认执行"}
+              {pending ? (zh ? "正在排队" : "Queuing…") : zh ? "确认执行" : "Confirm run"}
             </Button>
           </div>
         }
@@ -1060,41 +1232,57 @@ export function DeploymentManager({
           <div className="resource-detail">
             <dl className="resource-details">
               <div>
-                <dt>任务</dt>
+                <dt>{zh ? "任务" : "Task"}</dt>
                 <dd>{runConfirmation.name}</dd>
               </div>
               <div>
-                <dt>证书</dt>
+                <dt>{zh ? "证书" : "Certificate"}</dt>
                 <dd>{runConfirmation.certificateName}</dd>
               </div>
               <div>
-                <dt>动作</dt>
+                <dt>{zh ? "动作" : "Action"}</dt>
                 <dd>{actionLabels[runConfirmation.actionType]}</dd>
               </div>
               <div>
-                <dt>触发方式</dt>
+                <dt>{zh ? "触发方式" : "Trigger"}</dt>
                 <dd>
                   {runConfirmation.actionType === "renew_certificate"
-                    ? `本次手动触发，计划周期 ${formatInterval(runConfirmation.intervalMinutes)}`
-                    : "本次手动触发"}
+                    ? zh
+                      ? `本次手动触发，计划周期 ${formatInterval(runConfirmation.intervalMinutes, locale)}`
+                      : `Manual run, scheduled every ${formatInterval(runConfirmation.intervalMinutes, locale)}`
+                    : zh
+                      ? "本次手动触发"
+                      : "Manual run"}
                 </dd>
               </div>
               {runConfirmation.actionType === "upload_ssl" ? (
                 <div className="certificate-detail-wide">
-                  <dt>影响</dt>
-                  <dd>将向阿里云 SSL 证书管理上传该证书。</dd>
+                  <dt>{zh ? "影响" : "Impact"}</dt>
+                  <dd>
+                    {zh
+                      ? "将向阿里云 SSL 证书管理上传该证书。"
+                      : "The certificate will be uploaded to Aliyun Certificate Management."}
+                  </dd>
                 </div>
               ) : null}
               {runConfirmation.actionType === "deploy_alb" ? (
                 <div className="certificate-detail-wide">
-                  <dt>影响</dt>
-                  <dd>将更新 {runConfirmation.targetCount} 个已选 HTTPS 或 QUIC 监听器关联的证书。</dd>
+                  <dt>{zh ? "影响" : "Impact"}</dt>
+                  <dd>
+                    {zh
+                      ? `将更新 ${runConfirmation.targetCount} 个已选 HTTPS 或 QUIC 监听器关联的证书。`
+                      : `Update the certificate on ${runConfirmation.targetCount} selected HTTPS or QUIC listeners.`}
+                  </dd>
                 </div>
               ) : null}
               {runConfirmation.actionType === "renew_certificate" ? (
                 <div className="certificate-detail-wide">
-                  <dt>影响</dt>
-                  <dd>将检查续期窗口；如需签发，会向 ACME 服务发起域名验证与证书签发。</dd>
+                  <dt>{zh ? "影响" : "Impact"}</dt>
+                  <dd>
+                    {zh
+                      ? "将检查续期窗口；如需签发，会向 ACME 服务发起域名验证与证书签发。"
+                      : "Check the renewal window and request ACME domain validation and issuance if due."}
+                  </dd>
                 </div>
               ) : null}
             </dl>
@@ -1110,20 +1298,26 @@ export function DeploymentManager({
         isOpen={Boolean(confirmDelete)}
         onOpenChange={(isOpen) => !isOpen && setConfirmDelete(null)}
         size="compact"
-        title="确认删除"
-        description="删除后将无法继续用于新的自动化配置。"
+        title={zh ? "确认删除" : "Confirm deletion"}
+        description={
+          zh ? "删除后将无法继续用于新的自动化配置。" : "Deleted resources cannot be used in new automations."
+        }
         headerIcon={<Trash2 size={20} />}
         footer={
           <div className="form-actions">
             <ModalCancelButton onPress={() => setConfirmDelete(null)} />
             <Button variant="danger" isDisabled={pending} onPress={() => void deleteResource()}>
-              {pending ? "正在删除" : "确认删除"}
+              {pending ? (zh ? "正在删除" : "Deleting…") : zh ? "确认删除" : "Delete"}
             </Button>
           </div>
         }
       >
         {confirmDelete ? (
-          <p>确定删除“{confirmDelete.name}”吗？如果资源仍被引用，系统会阻止删除并提示关联配置。</p>
+          <p>
+            {zh
+              ? `确定删除“${confirmDelete.name}”吗？仍被引用的资源无法删除。`
+              : `Delete “${confirmDelete.name}”? Resources still in use cannot be deleted.`}
+          </p>
         ) : null}
       </ResourceModal>
     </div>
@@ -1149,20 +1343,23 @@ function AutomationTable({
   pending: boolean;
   t: ReturnType<typeof useLocale>["t"];
 }) {
+  const { locale } = useLocale();
+  const zh = locale === "zh-CN";
+  const actionLabels = taskLabels(zh);
   return (
     <Table className="table-pinned-columns">
       <Table.ScrollContainer>
-        <Table.Content aria-label="自动化任务" className="min-w-[1260px]">
+        <Table.Content aria-label={zh ? "自动化任务" : "Automation tasks"} className="min-w-[1260px]">
           <Table.Header>
-            <Table.Column isRowHeader>名称</Table.Column>
-            <Table.Column>证书</Table.Column>
-            <Table.Column>动作</Table.Column>
-            <Table.Column>执行周期</Table.Column>
-            <Table.Column>下次执行</Table.Column>
-            <Table.Column>最近执行</Table.Column>
-            <Table.Column>任务状态</Table.Column>
-            <Table.Column>状态</Table.Column>
-            <Table.Column>操作</Table.Column>
+            <Table.Column isRowHeader>{zh ? "名称" : "Name"}</Table.Column>
+            <Table.Column>{zh ? "证书" : "Certificate"}</Table.Column>
+            <Table.Column>{zh ? "动作" : "Action"}</Table.Column>
+            <Table.Column>{zh ? "执行周期" : "Run interval"}</Table.Column>
+            <Table.Column>{zh ? "下次执行" : "Next run"}</Table.Column>
+            <Table.Column>{zh ? "最近执行" : "Last run"}</Table.Column>
+            <Table.Column>{zh ? "任务状态" : "Task status"}</Table.Column>
+            <Table.Column>{zh ? "状态" : "Status"}</Table.Column>
+            <Table.Column>{zh ? "操作" : "Actions"}</Table.Column>
           </Table.Header>
           <Table.Body>
             {items.map((item) => (
@@ -1172,40 +1369,51 @@ function AutomationTable({
                 <Table.Cell>{actionLabels[item.actionType]}</Table.Cell>
                 <Table.Cell>
                   {item.actionType === "renew_certificate"
-                    ? `每 ${formatInterval(item.intervalMinutes)} 检查`
-                    : `每 ${formatInterval(item.intervalMinutes)} 同步`}
+                    ? zh
+                      ? `每 ${formatInterval(item.intervalMinutes, locale)} 检查`
+                      : `Check every ${formatInterval(item.intervalMinutes, locale)}`
+                    : zh
+                      ? `每 ${formatInterval(item.intervalMinutes, locale)} 同步`
+                      : `Sync every ${formatInterval(item.intervalMinutes, locale)}`}
                 </Table.Cell>
-                <Table.Cell>
-                  {formatDateTime(item.nextRunAt)}
-                </Table.Cell>
-                <Table.Cell>{formatDateTime(item.lastRunAt)}</Table.Cell>
+                <Table.Cell>{formatDateTime(item.nextRunAt, locale)}</Table.Cell>
+                <Table.Cell>{formatDateTime(item.lastRunAt, locale)}</Table.Cell>
                 <Table.Cell>
                   <StatusTag status={item.enabled ? "active" : "disabled"} />
                 </Table.Cell>
                 <Table.Cell>
                   <div className="table-status-stack">
                     <StatusTag status={item.lastStatus} />
-                    {item.lastError ? <small className="table-error">{translateErrorCode(item.lastErrorCode, item.lastError, t)}</small> : null}
+                    {item.lastError ? (
+                      <small className="table-error">
+                        {translateErrorCode(item.lastErrorCode, item.lastError, t)}
+                      </small>
+                    ) : null}
                   </div>
                 </Table.Cell>
                 <Table.Cell>
                   <TableActions
                     actions={[
-                      { id: "details", label: "详情", onPress: () => onOpen(item) },
+                      { id: "details", label: zh ? "详情" : "Details", onPress: () => onOpen(item) },
                       {
                         id: "run",
-                        label: "立即执行",
+                        label: zh ? "立即执行" : "Run now",
                         onPress: () => onRun(item),
                         isDisabled: pending || !item.enabled,
                       },
                       {
                         id: "toggle",
-                        label: item.enabled ? "暂停" : "启用",
+                        label: item.enabled ? (zh ? "暂停" : "Pause") : zh ? "启用" : "Enable",
                         onPress: () => onToggle(item),
                         isDisabled: pending,
                       },
-                      { id: "edit", label: "编辑", onPress: () => onEdit(item) },
-                      { id: "delete", label: "删除", onPress: () => onDelete(item), tone: "danger" },
+                      { id: "edit", label: zh ? "编辑" : "Edit", onPress: () => onEdit(item) },
+                      {
+                        id: "delete",
+                        label: zh ? "删除" : "Delete",
+                        onPress: () => onDelete(item),
+                        tone: "danger",
+                      },
                     ]}
                   />
                 </Table.Cell>
@@ -1217,11 +1425,16 @@ function AutomationTable({
     </Table>
   );
 }
-function formatInterval(minutes: number) {
-  if (minutes % 10080 === 0) return `${minutes / 10080} 周`;
-  if (minutes % 1440 === 0) return `${minutes / 1440} 天`;
-  if (minutes % 60 === 0) return `${minutes / 60} 小时`;
-  return `${minutes} 分钟`;
+function formatInterval(minutes: number, locale: string) {
+  const [scale, unit] =
+    minutes % 10080 === 0
+      ? ([10080, "week"] as const)
+      : minutes % 1440 === 0
+        ? ([1440, "day"] as const)
+        : minutes % 60 === 0
+          ? ([60, "hour"] as const)
+          : ([1, "minute"] as const);
+  return new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "long" }).format(minutes / scale);
 }
 async function readError(response: Response, fallback: string) {
   const body = (await response.json().catch(() => null)) as { message?: string } | null;

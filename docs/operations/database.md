@@ -59,3 +59,36 @@ docker compose --env-file .env.production -f deploy/compose/docker-compose.prod.
 ```
 
 使用 RDS 时优先启用自动备份、时间点恢复和跨可用区策略。备份必须与 `CERTFLOW_ENCRYPTION_KEY` 的受控副本共同纳入恢复演练，否则恢复后的凭证密文无法使用。
+
+## 从 v1.0.0 升级证书与网站管理
+
+v1.0.0 的迁移版本为 023。升级前备份数据库并保留加密密钥，记录关键监听器的当前默认证书。等正在执行的签发和部署完成后停止旧版 Control Plane，避免新旧 worker 同时消费任务。先启动新版 Control Plane，确认 `/readyz` 正常，再切换 Console。启动时调度器会立即扫描到期任务，已进入续期窗口的证书可能随即触发同步。
+
+迁移 024 至 026 增加索引、错误码、网站绑定视图、部署结果和续期策略来源标记。原有手动部署和自动化策略保持各自的同步方式。迁移后可用以下只读查询检查同一监听器是否已有多张证书竞争默认证书。
+
+```sql
+SELECT t.config->>'listener_id' AS listener, count(DISTINCT l.certificate_id) AS certificates
+FROM certificate_site_links l
+JOIN deployment_targets t ON t.id = l.deployment_target_id
+WHERE t.deleted_at IS NULL
+GROUP BY t.config->>'listener_id'
+HAVING count(DISTINCT l.certificate_id) > 1;
+```
+
+遇到冲突时，部署程序会停止向该监听器写入。确认相关域名的覆盖范围后，在证书详情解绑多余关联，再对保留的网站执行同步。核对每个网站的版本、上次同步时间和 HTTPS 验证结果。
+
+迁移 027 添加到期提醒去重表 `certificate_expiry_alerts`、未恢复故障表 `certificate_incidents`、通知触发器和网站健康视图。启动时可能立即发送现有证书的临期提醒，并核对已启用自动部署的监听器。直接绑定的网站默认每 6 小时核对，原有 ALB 自动化任务沿用其配置周期。升级前请核实云端手动切换的默认证书是否需要保留，避免自动修复覆盖预期配置。
+
+升级后可使用以下只读查询核对迁移版本与同步情况。预期版本为 27，`dirty` 为假。同步任务排队和远端部署之间会有短暂延迟。
+
+```sql
+SELECT version, dirty FROM schema_migrations;
+SELECT deployment_target_id, certificate_name, sync_status, not_after,
+       installed_until, verification, checked_at, error_code
+FROM site_health
+ORDER BY not_after NULLS LAST;
+```
+
+证书版本回滚使用控制台的[回滚证书](../product/certificate-lifecycle.md#回滚证书)功能，无需还原数据库。
+
+需要回退时，先暂停新版服务并保存升级后的数据。旧版程序可能无法识别新版迁移台账。可将升级前的备份恢复到独立数据库，使用原密钥与匹配的旧版镜像检查后再切换。核对备份之后产生的订单、证书和云端监听器状态，数据库恢复不会撤销云端修改。v1.0.0 存在自动续期入队故障，回退期间需要人工跟踪到期时间。

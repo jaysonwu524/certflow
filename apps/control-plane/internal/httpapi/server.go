@@ -7,6 +7,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
@@ -169,6 +170,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/certificates/{certificateID}", s.getCertificate)
 		api.Patch("/certificates/{certificateID}", s.updateCertificate)
 		api.Delete("/certificates/{certificateID}", s.deleteCertificate)
+		api.Post("/certificates/{certificateID}/lifecycle", s.changeLifecycle)
 		api.Post("/certificates/{certificateID}/issue", s.queueCertificateIssue)
 		api.Get("/certificates/{certificateID}/versions", s.listCertificateVersions)
 		api.Get("/certificates/{certificateID}/relations", s.getCertificateRelations)
@@ -279,7 +281,7 @@ func requestSourceIP(r *http.Request) string {
 }
 
 func (s *Server) listCloudCredentials(w http.ResponseWriter, r *http.Request) {
-	credentials, err := s.store.ListCloudCredentials(r.Context())
+	credentials, err := s.store.ListCloudCredentials(personalScope(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "cloud_credentials_unavailable", "could not load cloud credentials")
 		return
@@ -479,7 +481,7 @@ func (s *Server) disableCloudCredential(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) listACMEAccounts(w http.ResponseWriter, r *http.Request) {
-	accounts, err := s.store.ListACMEAccounts(r.Context())
+	accounts, err := s.store.ListACMEAccounts(personalScope(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "acme_accounts_unavailable", "could not load ACME accounts")
 		return
@@ -711,7 +713,7 @@ func (s *Server) deleteACMEAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listDNSAccounts(w http.ResponseWriter, r *http.Request) {
-	accounts, err := s.store.ListDNSAccounts(r.Context())
+	accounts, err := s.store.ListDNSAccounts(personalScope(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "dns_accounts_unavailable", "could not load DNS accounts")
 		return
@@ -947,7 +949,7 @@ func (s *Server) listDNSZones(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listDeploymentTargets(w http.ResponseWriter, r *http.Request) {
-	targets, err := s.store.ListDeploymentTargets(r.Context())
+	targets, err := s.store.ListDeploymentTargets(personalScope(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "deployment_targets_unavailable", "could not load deployment targets")
 		return
@@ -976,6 +978,10 @@ func (s *Server) resolveALBListenerProtocol(w http.ResponseWriter, r *http.Reque
 			writeError(w, http.StatusUnprocessableEntity, "listener_protocol_unsupported", "only HTTPS or QUIC ALB listeners can use certificates")
 			return "", false
 		}
+		if input.Hostname != "" && (listener.Protocol != "HTTPS" || listener.Port != 443 || !validSiteHostname(input.Hostname)) {
+			writeError(w, http.StatusUnprocessableEntity, "invalid_site_hostname", "Use a concrete hostname on an HTTPS 443 listener or leave the check empty")
+			return "", false
+		}
 		return listener.Protocol, true
 	}
 	writeError(w, http.StatusUnprocessableEntity, "alb_listener_not_found", "the selected listener is not available on this ALB")
@@ -991,24 +997,9 @@ func (s *Server) createDeploymentTarget(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusUnprocessableEntity, "invalid_deployment_target", "name, cloud credential, region, load balancer, and listener are required")
 		return
 	}
-	credentials, ok := s.albCredentialsForID(w, r, input.CloudCredentialID)
+	input.Hostname = strings.ToLower(strings.TrimSpace(input.Hostname))
+	protocol, ok := s.resolveALBListenerProtocol(w, r, input)
 	if !ok {
-		return
-	}
-	listeners, err := alb.New().ListListeners(r.Context(), credentials, input.RegionID, input.LoadBalancerID)
-	if err != nil {
-		writeAliyunError(w, err)
-		return
-	}
-	protocol := ""
-	for _, listener := range listeners {
-		if listener.ID == input.ListenerID {
-			protocol = listener.Protocol
-			break
-		}
-	}
-	if protocol != "HTTPS" && protocol != "QUIC" {
-		writeError(w, http.StatusUnprocessableEntity, "listener_protocol_unsupported", "only HTTPS or QUIC ALB listeners can use certificates")
 		return
 	}
 	targetID := id.New()
@@ -1041,24 +1032,9 @@ func (s *Server) updateDeploymentTarget(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusUnprocessableEntity, "invalid_deployment_target", "name, cloud credential, region, load balancer, and listener are required")
 		return
 	}
-	credentials, ok := s.albCredentialsForID(w, r, input.CloudCredentialID)
+	input.Hostname = strings.ToLower(strings.TrimSpace(input.Hostname))
+	protocol, ok := s.resolveALBListenerProtocol(w, r, input)
 	if !ok {
-		return
-	}
-	listeners, err := alb.New().ListListeners(r.Context(), credentials, input.RegionID, input.LoadBalancerID)
-	if err != nil {
-		writeAliyunError(w, err)
-		return
-	}
-	protocol := ""
-	for _, listener := range listeners {
-		if listener.ID == input.ListenerID {
-			protocol = listener.Protocol
-			break
-		}
-	}
-	if protocol != "HTTPS" && protocol != "QUIC" {
-		writeError(w, http.StatusUnprocessableEntity, "listener_protocol_unsupported", "only HTTPS or QUIC ALB listeners can use certificates")
 		return
 	}
 	if err := s.store.UpdateDeploymentTarget(r.Context(), chi.URLParam(r, "targetID"), input, protocol); err != nil {
@@ -1182,8 +1158,12 @@ func (s *Server) updateAutomation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.UpdateAutomationTask(r.Context(), chi.URLParam(r, "automationID"), input); err != nil {
+		if errors.Is(err, store.ErrManualRenewal) {
+			writeError(w, http.StatusUnprocessableEntity, "manual_renewal", err.Error())
+			return
+		}
 		if errors.Is(err, store.ErrAutomationNameExists) {
-			writeError(w, http.StatusConflict, "automation_name_exists", "自动化任务名称已存在，请使用其他名称")
+			writeError(w, http.StatusConflict, "automation_name_exists", "Automation task name already exists")
 			return
 		}
 		writeResourceUpdateError(w, err, "automation task")
@@ -1220,6 +1200,7 @@ func (s *Server) createAutomation(w http.ResponseWriter, r *http.Request) {
 	taskID := id.New()
 	var err error
 	if input.InlineDeploymentTarget != nil {
+		input.InlineDeploymentTarget.Hostname = strings.ToLower(strings.TrimSpace(input.InlineDeploymentTarget.Hostname))
 		protocol, ok := s.resolveALBListenerProtocol(w, r, *input.InlineDeploymentTarget)
 		if !ok {
 			return
@@ -1233,8 +1214,12 @@ func (s *Server) createAutomation(w http.ResponseWriter, r *http.Request) {
 		err = s.store.CreateAutomationTask(r.Context(), taskID, input)
 	}
 	if err != nil {
+		if errors.Is(err, store.ErrManualRenewal) {
+			writeError(w, http.StatusUnprocessableEntity, "manual_renewal", err.Error())
+			return
+		}
 		if errors.Is(err, store.ErrAutomationNameExists) {
-			writeError(w, http.StatusConflict, "automation_name_exists", "自动化任务名称已存在，请使用其他名称")
+			writeError(w, http.StatusConflict, "automation_name_exists", "Automation task name already exists")
 			return
 		}
 		writeError(w, http.StatusUnprocessableEntity, "automation_create_failed", err.Error())
@@ -1402,15 +1387,6 @@ func verifyDNSZones(ctx context.Context, provider cloudprovider.DNSProvider, cre
 		}
 	}
 	return nil
-}
-
-func writeAliyunError(w http.ResponseWriter, err error) {
-	var provider *aliyunrpc.Error
-	if errors.As(err, &provider) {
-		writeError(w, http.StatusUnprocessableEntity, "aliyun_"+provider.Code, provider.Message)
-		return
-	}
-	writeError(w, http.StatusBadGateway, "aliyun_unavailable", "Aliyun API is unavailable")
 }
 
 // writeALBOperationError keeps an Aliyun permission failure actionable without
@@ -1750,6 +1726,10 @@ func (s *Server) createCertificate(w http.ResponseWriter, r *http.Request) {
 
 	id, err := s.store.CreateCertificate(r.Context(), input)
 	if err != nil {
+		if errors.Is(err, store.ErrSiteUnavailable) {
+			writeError(w, http.StatusConflict, "site_unavailable", "Site is unavailable or its ALB listener already has a certificate binding")
+			return
+		}
 		if errors.Is(err, store.ErrDNSZoneNotAllowed) {
 			writeError(w, http.StatusUnprocessableEntity, "certificate_dns_zone_not_allowed", "one or more certificate domains are outside the DNS account allowlist")
 			return
@@ -2001,6 +1981,16 @@ func validZone(zone string) bool {
 }
 
 func validateCertificate(input domain.CreateCertificateInput) error {
+	if input.AutoRenew && input.ValidationMode != "auto" {
+		return store.ErrManualRenewal
+	}
+	seen := make(map[string]bool)
+	for _, target := range input.DeploymentTargetIDs {
+		if target == "" || seen[target] {
+			return store.ErrSiteUnavailable
+		}
+		seen[target] = true
+	}
 	if strings.TrimSpace(input.Name) == "" {
 		return errors.New("name is required")
 	}
@@ -2162,6 +2152,10 @@ func writeErrorWithDetails(w http.ResponseWriter, status int, code, message stri
 }
 
 func writeResourceUpdateError(w http.ResponseWriter, err error, resource string) {
+	if errors.Is(err, store.ErrSiteUnavailable) {
+		writeError(w, http.StatusConflict, "site_unavailable", "Unlink the listener before changing its binding")
+		return
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "resource_not_found", resource+" was not found")
 		return
@@ -2185,4 +2179,84 @@ func writeResourceDeleteError(w http.ResponseWriter, err error, resource string)
 		return
 	}
 	writeError(w, http.StatusInternalServerError, "resource_delete_failed", "could not delete "+resource)
+}
+
+func (s *Server) changeLifecycle(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Action    string `json:"action"`
+		CurrentID string `json:"currentId"`
+		VersionID string `json:"versionId"`
+		TargetID  string `json:"targetId"`
+	}
+	if !decodeBody(w, r, &input) {
+		return
+	}
+	certID := chi.URLParam(r, "certificateID")
+	var err error
+	if input.Action == "rollback" {
+		err = s.store.RollbackCertificate(r.Context(), certID, input.CurrentID, input.VersionID, func(ciphertext, key []byte, domains []string) error {
+			leaf, err := s.box.Open("certificate_version", input.VersionID, ciphertext)
+			if err != nil {
+				return err
+			}
+			private, err := s.box.Open("certificate_version", input.VersionID, key)
+			if err != nil {
+				return err
+			}
+			pair, err := tls.X509KeyPair(leaf, private)
+			if err != nil {
+				return err
+			}
+			parsed, err := x509.ParseCertificate(pair.Certificate[0])
+			if err != nil {
+				return err
+			}
+			now := time.Now()
+			if now.Before(parsed.NotBefore) || !now.Before(parsed.NotAfter) || len(domains) == 0 {
+				return store.ErrRollbackUnavailable
+			}
+			for _, domain := range domains {
+				if err := parsed.VerifyHostname(domain); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	} else {
+		err = s.store.ChangeLifecycle(r.Context(), certID, input.Action, input.TargetID)
+	}
+	switch {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, pgx.ErrNoRows):
+		writeError(w, 404, "certificate_not_found", "Certificate not found")
+	case errors.Is(err, store.ErrRollbackUnavailable):
+		writeError(w, 409, "rollback_unavailable", "No matching valid previous version. Refresh and check all domain names.")
+	case errors.Is(err, store.ErrManualRenewal):
+		writeError(w, 422, "manual_renewal", err.Error())
+	case errors.Is(err, store.ErrAutomationRunInProgress):
+		writeError(w, 409, "automation_run_in_progress", "A certificate operation is already in progress")
+	case errors.Is(err, store.ErrSiteUnavailable):
+		writeError(w, 409, "site_unavailable", "Site is unavailable or its ALB listener already has a certificate binding")
+	default:
+		writeError(w, 500, "lifecycle_update_failed", "Could not update certificate settings")
+	}
+}
+
+func validSiteHostname(host string) bool {
+	if len(host) > 253 || net.ParseIP(host) != nil || !strings.Contains(host, ".") {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, ch := range label {
+			valid := ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9' || ch == '-'
+			if !valid {
+				return false
+			}
+		}
+	}
+	return true
 }

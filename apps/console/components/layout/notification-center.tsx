@@ -11,11 +11,24 @@ import { apiRequest } from "@/lib/api-client";
 
 type Notification = {
   id: number;
-  topic: "certificate.status" | "execution.status" | "verification.status";
+  topic:
+    | "certificate.incident"
+    | "certificate.expiry"
+    | "certificate.status"
+    | "execution.status"
+    | "verification.status";
   resourceType: string;
   resourceId: string;
   status: string;
-  payload: { kind?: string; certificateId?: string; name?: string; operation?: string; resourceType?: string };
+  payload: {
+    days?: number;
+    site?: string;
+    kind?: string;
+    certificateId?: string;
+    name?: string;
+    operation?: string;
+    resourceType?: string;
+  };
   createdAt: string;
   readAt: string | null;
 };
@@ -29,6 +42,9 @@ type NotificationPage = {
 };
 
 const statusLabels: Record<string, TranslationKey> = {
+  recovered: "status.recovered",
+  expired: "status.expired",
+  expiring: "status.expiring",
   pending: "notification.status.pending",
   issuing: "notification.status.issuing",
   renewing: "notification.status.renewing",
@@ -40,21 +56,45 @@ const statusLabels: Record<string, TranslationKey> = {
 };
 
 function notificationTitle(item: Notification, t: ReturnType<typeof useLocale>["t"]) {
+  if (item.topic === "certificate.expiry")
+    return t(item.status === "expired" ? "notice.expired" : "notice.expiry", {
+      name: item.payload.name || "",
+      days: item.payload.days ?? 0,
+    });
+  if (item.topic === "certificate.incident")
+    return t(item.payload.kind === "renew" ? "notice.renew" : "notice.deploy", {
+      name: [item.payload.name, item.payload.site].filter(Boolean).join(" / "),
+    });
+  if (item.topic === "certificate.status" && item.payload.kind === "renew")
+    return t("notice.renew", { name: item.payload.name || "" });
   if (item.topic === "certificate.status") return t("notification.certificateUpdate");
   if (item.topic === "verification.status") {
-    const operation = item.resourceType === "cloud_credential"
-      ? t("realtime.cloudCredentialVerify")
-      : item.resourceType === "acme_account"
-        ? t("realtime.acmeVerify")
-        : t("realtime.dnsVerify");
+    const operation =
+      item.resourceType === "cloud_credential"
+        ? t("realtime.cloudCredentialVerify")
+        : item.resourceType === "acme_account"
+          ? t("realtime.acmeVerify")
+          : t("realtime.dnsVerify");
     return t("notification.verificationUpdate").replace("{operation}", operation);
   }
-  const operation = item.payload.kind === "issue" ? t("realtime.issue") : item.payload.kind === "renew" ? t("realtime.renew") : item.payload.kind === "upload" ? t("realtime.upload") : t("realtime.deploy");
+  const operation =
+    item.payload.kind === "issue"
+      ? t("realtime.issue")
+      : item.payload.kind === "renew"
+        ? t("realtime.renew")
+        : item.payload.kind === "upload"
+          ? t("realtime.upload")
+          : t("realtime.deploy");
   return t("notification.executionUpdate").replace("{operation}", operation);
 }
 
 function notificationTime(value: string, locale: string) {
-  return new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(value));
+  return new Intl.DateTimeFormat(locale, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(value));
 }
 
 export function NotificationCenter() {
@@ -78,23 +118,25 @@ export function NotificationCenter() {
   const [isOpen, setIsOpen] = useState(false);
   const [selected, setSelected] = useState<Notification | null>(null);
 
-
-  const load = useCallback(async (nextPage = 1, append = false, nextQuery = query, nextUnreadOnly = unreadOnly) => {
-    try {
-      const params = new URLSearchParams({ page: String(nextPage), pageSize: "12" });
-      if (nextQuery.trim()) params.set("q", nextQuery.trim());
-      if (nextUnreadOnly) params.set("unread", "true");
-      const response = await apiRequest<NotificationPage>(`/api/notifications?${params}`);
-      setItems((current) => (append ? [...current, ...response.data] : response.data));
-      setPage(response.page);
-      setTotal(response.total);
-      setUnreadTotal(response.unreadCount);
-    } catch {
-      // A transient failure must not affect the primary Header controls.
-    } finally {
-      setLoading(false);
-    }
-  }, [query, unreadOnly]);
+  const load = useCallback(
+    async (nextPage = 1, append = false, nextQuery = query, nextUnreadOnly = unreadOnly) => {
+      try {
+        const params = new URLSearchParams({ page: String(nextPage), pageSize: "12" });
+        if (nextQuery.trim()) params.set("q", nextQuery.trim());
+        if (nextUnreadOnly) params.set("unread", "true");
+        const response = await apiRequest<NotificationPage>(`/api/notifications?${params}`);
+        setItems((current) => (append ? [...current, ...response.data] : response.data));
+        setPage(response.page);
+        setTotal(response.total);
+        setUnreadTotal(response.unreadCount);
+      } catch {
+        // A transient failure must not affect the primary Header controls.
+      } finally {
+        setLoading(false);
+      }
+    },
+    [query, unreadOnly],
+  );
 
   useEffect(() => {
     const initialLoad = window.setTimeout(() => void load(1, false), 0);
@@ -121,7 +163,9 @@ export function NotificationCenter() {
     try {
       await apiRequest("/api/notifications/read", { method: "POST", body: { ids } });
       const newlyRead = ids.filter((id) => items.some((item) => item.id === id && !item.readAt)).length;
-      setItems((current) => current.map((item) => (ids.includes(item.id) ? { ...item, readAt: new Date().toISOString() } : item)));
+      setItems((current) =>
+        current.map((item) => (ids.includes(item.id) ? { ...item, readAt: new Date().toISOString() } : item)),
+      );
       setUnreadTotal((current) => Math.max(0, current - newlyRead));
     } finally {
       setUpdating(false);
@@ -142,7 +186,12 @@ export function NotificationCenter() {
       return;
     }
     if (selected.topic === "verification.status") {
-      const path = selected.resourceType === "cloud_credential" ? "/cloud-credentials" : selected.resourceType === "acme_account" ? "/acme-accounts" : "/dns-accounts";
+      const path =
+        selected.resourceType === "cloud_credential"
+          ? "/cloud-credentials"
+          : selected.resourceType === "acme_account"
+            ? "/acme-accounts"
+            : "/dns-accounts";
       router.push(path);
       return;
     }
@@ -152,151 +201,222 @@ export function NotificationCenter() {
 
   return (
     <>
-    <Popover isOpen={isOpen} onOpenChange={setIsOpen}>
-      <Popover.Trigger className="notification-popover-trigger">
-        <Badge.Anchor className="notification-badge-anchor">
-          <Button className="notification-trigger" variant="ghost" isIconOnly aria-label={t("notification.title")}>
-            <Bell size={17} aria-hidden="true" />
-          </Button>
-          {unreadCount > 0 ? (
-            <Badge color="danger" placement="top-right" size="sm" variant="primary" className="notification-badge">
-              <Badge.Label>{unreadCount > 99 ? "99+" : unreadCount}</Badge.Label>
-            </Badge>
-          ) : null}
-        </Badge.Anchor>
-      </Popover.Trigger>
-      <Popover.Content placement="bottom end" className="notification-popover">
-        <Popover.Dialog>
-          <div className="notification-popover-header">
-            <div>
-              <Popover.Heading>{t("notification.title")}</Popover.Heading>
-              <p>{unreadCount ? t("notification.unread").replace("{count}", String(unreadCount)) : t("notification.allRead")}</p>
-            </div>
-
-            <Button variant="tertiary" size="sm" isDisabled={unreadCount === 0 || updating} onPress={() => {
-
-              setUpdating(true);
-
-              void apiRequest("/api/notifications/read", { method: "POST", body: { all: true } })
-
-                .then(() => {
-
-                  setItems((current) => current.map((item) => ({ ...item, readAt: item.readAt ?? new Date().toISOString() })));
-
-                  setUnreadTotal(0);
-
-                })
-
-                .finally(() => setUpdating(false));
-
-            }}>
-              <CheckCheck size={15} />
-              {t("notification.markAllRead")}
+      <Popover isOpen={isOpen} onOpenChange={setIsOpen}>
+        <Popover.Trigger className="notification-popover-trigger">
+          <Badge.Anchor className="notification-badge-anchor">
+            <Button
+              className="notification-trigger"
+              variant="ghost"
+              isIconOnly
+              aria-label={t("notification.title")}
+            >
+              <Bell size={17} aria-hidden="true" />
             </Button>
-          </div>
+            {unreadCount > 0 ? (
+              <Badge
+                color="danger"
+                placement="top-right"
+                size="sm"
+                variant="primary"
+                className="notification-badge"
+              >
+                <Badge.Label>{unreadCount > 99 ? "99+" : unreadCount}</Badge.Label>
+              </Badge>
+            ) : null}
+          </Badge.Anchor>
+        </Popover.Trigger>
+        <Popover.Content placement="bottom end" className="notification-popover">
+          <Popover.Dialog>
+            <div className="notification-popover-header">
+              <div>
+                <Popover.Heading>{t("notification.title")}</Popover.Heading>
+                <p>
+                  {unreadCount
+                    ? t("notification.unread").replace("{count}", String(unreadCount))
+                    : t("notification.allRead")}
+                </p>
+              </div>
 
-          <div className="notification-filter-bar">
-            <div className="resource-search">
-              <Search size={15} aria-hidden="true" />
-              <Input
-                aria-label={t("notification.search")}
-                placeholder={t("notification.search")}
-                value={query}
-                onChange={(event) => applyFilters(event.target.value, unreadOnly)}
-              />
-            </div>
-            <Checkbox isSelected={unreadOnly} onChange={(selected) => applyFilters(query, selected)}>
-              <Checkbox.Content>
-                <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
-                <span>{t("notification.unreadOnly")}</span>
-              </Checkbox.Content>
-            </Checkbox>
-          </div>
-          {loading ? <div className="notification-empty">{t("notification.loading")}</div> : null}
-          {!loading && items.length === 0 ? <div className="notification-empty"><BellRing size={18} /><span>{query || unreadOnly ? t("notification.noResults") : t("notification.empty")}</span></div> : null}
-          {!loading && items.length > 0 ? (
-            <ListBox aria-label={t("notification.title")} className="notification-list" onAction={(key) => {
-              const item = items.find((entry) => entry.id === Number(key));
-              if (item) void openNotification(item);
-            }}>
-              {items.map((item) => {
-                const statusKey = statusLabels[item.status];
-                return (
-                  <ListBox.Item id={String(item.id)} key={item.id} textValue={notificationTitle(item, t)} className={`notification-item ${item.readAt ? "notification-item-read" : "notification-item-unread"}`}>
-                    {item.topic === "execution.status" ? <ListChecks size={16} /> : item.topic === "verification.status" ? <ShieldCheck size={16} /> : <FileKey2 size={16} />}
-                    <span className="notification-item-content">
-                      <strong>{notificationTitle(item, t)}</strong>
-                      <span>{statusKey ? t(statusKey) : item.status}</span>
-                      <small>{notificationTime(item.createdAt, locale)}</small>
-                    </span>
-                  </ListBox.Item>
-                );
-              })}
-            </ListBox>
-          ) : null}
+              <Button
+                variant="tertiary"
+                size="sm"
+                isDisabled={unreadCount === 0 || updating}
+                onPress={() => {
+                  setUpdating(true);
 
-          {!loading && items.length > 0 && items.length < total ? (
-            <div className="notification-load-more">
-              <Button variant="tertiary" size="sm" isDisabled={loadingMore} onPress={() => {
-                setLoadingMore(true);
-                void load(page + 1, true).finally(() => setLoadingMore(false));
-              }}>
-                {loadingMore ? t("notification.loadingMore") : t("notification.loadMore")}
+                  void apiRequest("/api/notifications/read", { method: "POST", body: { all: true } })
+                    .then(() => {
+                      setItems((current) =>
+                        current.map((item) => ({ ...item, readAt: item.readAt ?? new Date().toISOString() })),
+                      );
+
+                      setUnreadTotal(0);
+                    })
+
+                    .finally(() => setUpdating(false));
+                }}
+              >
+                <CheckCheck size={15} />
+                {t("notification.markAllRead")}
               </Button>
             </div>
-          ) : null}
-        </Popover.Dialog>
-      </Popover.Content>
-    </Popover>
-    <ResourceModal
-      isOpen={Boolean(selected)}
-      onOpenChange={(open) => !open && setSelected(null)}
-      size="standard"
-      title={t("notification.detail")}
-      description={selected ? notificationTitle(selected, t) : undefined}
-      headerIcon={selected ? (
-        selected.topic === "execution.status" ? (
-          <ListChecks size={20} />
-        ) : selected.topic === "verification.status" ? (
-          <ShieldCheck size={20} />
-        ) : (
-          <FileKey2 size={20} />
-        )
-      ) : undefined}
-      footer={selected ? <>
-        <ModalCancelButton onPress={() => setSelected(null)} />
-        <Button variant="primary" onPress={navigateFromDetail}>
-          {selected.topic === "execution.status" ? <ListChecks size={16} /> : selected.topic === "verification.status" ? <ShieldCheck size={16} /> : <FileKey2 size={16} />}
-          {selected.topic === "execution.status" ? t("notification.openExecutions") : selected.topic === "verification.status" ? t("notification.openResource") : t("notification.openCertificate")}
-        </Button>
-      </> : undefined}
-    >
-      {selected ? (
-        <div className="notification-detail-layout">
-          <section className="notification-detail-summary" aria-label={notificationTitle(selected, t)}>
-            <div className="notification-detail-summary-main">
-              <strong>{notificationTitle(selected, t)}</strong>
-              <div className="notification-detail-meta">
-                <StatusTag status={selected.status} />
-                <span><Clock3 size={14} aria-hidden="true" />{notificationTime(selected.createdAt, locale)}</span>
+
+            <div className="notification-filter-bar">
+              <div className="resource-search">
+                <Search size={15} aria-hidden="true" />
+                <Input
+                  aria-label={t("notification.search")}
+                  placeholder={t("notification.search")}
+                  value={query}
+                  onChange={(event) => applyFilters(event.target.value, unreadOnly)}
+                />
               </div>
+              <Checkbox isSelected={unreadOnly} onChange={(selected) => applyFilters(query, selected)}>
+                <Checkbox.Content>
+                  <Checkbox.Control>
+                    <Checkbox.Indicator />
+                  </Checkbox.Control>
+                  <span>{t("notification.unreadOnly")}</span>
+                </Checkbox.Content>
+              </Checkbox>
             </div>
-          </section>
-          <dl className="notification-detail-resource">
-            <div>
-              <dt>{t("notification.resource")}</dt>
-              <dd>
-                <span className="notification-detail-resource-name">
-                  {selected.topic === "execution.status" ? <ListChecks size={16} aria-hidden="true" /> : selected.topic === "verification.status" ? <ShieldCheck size={16} aria-hidden="true" /> : <FileKey2 size={16} aria-hidden="true" />}
-                  {selected.topic === "execution.status" ? t("notification.executionResource") : selected.payload.name || selected.resourceId}
-                </span>
-                <small>{selected.resourceId}</small>
-              </dd>
-            </div>
-          </dl>
-        </div>
-      ) : null}
-    </ResourceModal>
+            {loading ? <div className="notification-empty">{t("notification.loading")}</div> : null}
+            {!loading && items.length === 0 ? (
+              <div className="notification-empty">
+                <BellRing size={18} />
+                <span>{query || unreadOnly ? t("notification.noResults") : t("notification.empty")}</span>
+              </div>
+            ) : null}
+            {!loading && items.length > 0 ? (
+              <ListBox
+                aria-label={t("notification.title")}
+                className="notification-list"
+                onAction={(key) => {
+                  const item = items.find((entry) => entry.id === Number(key));
+                  if (item) void openNotification(item);
+                }}
+              >
+                {items.map((item) => {
+                  const statusKey = statusLabels[item.status];
+                  return (
+                    <ListBox.Item
+                      id={String(item.id)}
+                      key={item.id}
+                      textValue={notificationTitle(item, t)}
+                      className={`notification-item ${item.readAt ? "notification-item-read" : "notification-item-unread"}`}
+                    >
+                      {item.topic === "execution.status" ? (
+                        <ListChecks size={16} />
+                      ) : item.topic === "verification.status" ? (
+                        <ShieldCheck size={16} />
+                      ) : (
+                        <FileKey2 size={16} />
+                      )}
+                      <span className="notification-item-content">
+                        <strong>{notificationTitle(item, t)}</strong>
+                        <span>{statusKey ? t(statusKey) : item.status}</span>
+                        <small>{notificationTime(item.createdAt, locale)}</small>
+                      </span>
+                    </ListBox.Item>
+                  );
+                })}
+              </ListBox>
+            ) : null}
+
+            {!loading && items.length > 0 && items.length < total ? (
+              <div className="notification-load-more">
+                <Button
+                  variant="tertiary"
+                  size="sm"
+                  isDisabled={loadingMore}
+                  onPress={() => {
+                    setLoadingMore(true);
+                    void load(page + 1, true).finally(() => setLoadingMore(false));
+                  }}
+                >
+                  {loadingMore ? t("notification.loadingMore") : t("notification.loadMore")}
+                </Button>
+              </div>
+            ) : null}
+          </Popover.Dialog>
+        </Popover.Content>
+      </Popover>
+      <ResourceModal
+        isOpen={Boolean(selected)}
+        onOpenChange={(open) => !open && setSelected(null)}
+        size="standard"
+        title={t("notification.detail")}
+        description={selected ? notificationTitle(selected, t) : undefined}
+        headerIcon={
+          selected ? (
+            selected.topic === "execution.status" ? (
+              <ListChecks size={20} />
+            ) : selected.topic === "verification.status" ? (
+              <ShieldCheck size={20} />
+            ) : (
+              <FileKey2 size={20} />
+            )
+          ) : undefined
+        }
+        footer={
+          selected ? (
+            <>
+              <ModalCancelButton onPress={() => setSelected(null)} />
+              <Button variant="primary" onPress={navigateFromDetail}>
+                {selected.topic === "execution.status" ? (
+                  <ListChecks size={16} />
+                ) : selected.topic === "verification.status" ? (
+                  <ShieldCheck size={16} />
+                ) : (
+                  <FileKey2 size={16} />
+                )}
+                {selected.topic === "execution.status"
+                  ? t("notification.openExecutions")
+                  : selected.topic === "verification.status"
+                    ? t("notification.openResource")
+                    : t("notification.openCertificate")}
+              </Button>
+            </>
+          ) : undefined
+        }
+      >
+        {selected ? (
+          <div className="notification-detail-layout">
+            <section className="notification-detail-summary" aria-label={notificationTitle(selected, t)}>
+              <div className="notification-detail-summary-main">
+                <strong>{notificationTitle(selected, t)}</strong>
+                <div className="notification-detail-meta">
+                  <StatusTag status={selected.status} />
+                  <span>
+                    <Clock3 size={14} aria-hidden="true" />
+                    {notificationTime(selected.createdAt, locale)}
+                  </span>
+                </div>
+              </div>
+            </section>
+            <dl className="notification-detail-resource">
+              <div>
+                <dt>{t("notification.resource")}</dt>
+                <dd>
+                  <span className="notification-detail-resource-name">
+                    {selected.topic === "execution.status" ? (
+                      <ListChecks size={16} aria-hidden="true" />
+                    ) : selected.topic === "verification.status" ? (
+                      <ShieldCheck size={16} aria-hidden="true" />
+                    ) : (
+                      <FileKey2 size={16} aria-hidden="true" />
+                    )}
+                    {selected.topic === "execution.status"
+                      ? t("notification.executionResource")
+                      : selected.payload.name || selected.resourceId}
+                  </span>
+                  <small>{selected.resourceId}</small>
+                </dd>
+              </div>
+            </dl>
+          </div>
+        ) : null}
+      </ResourceModal>
     </>
   );
 }

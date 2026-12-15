@@ -327,6 +327,31 @@ func postWebhook(ctx context.Context, target string, event domain.RealtimeEvent)
 }
 
 func notificationSubject(event domain.RealtimeEvent) string {
+	payload, _ := event.Payload.(map[string]any)
+	name, _ := payload["name"].(string)
+	name = strings.Join(strings.Fields(name), " ")
+	if event.Topic == "certificate.status" && payload["kind"] == "renew" && event.Status == "issued" {
+		return "CertFlow · 续签成功 · " + name
+	}
+	if event.Topic == "certificate.expiry" {
+		if event.Status == "expired" {
+			return "CertFlow · 证书已过期 · " + name
+		}
+		return fmt.Sprintf("CertFlow · 证书将在 %v 天内到期 · %s", payload["days"], name)
+	}
+	if event.Topic == "certificate.incident" {
+		action := "续签"
+		if payload["kind"] == "deploy" {
+			action = "网站同步"
+			if site, ok := payload["site"].(string); ok {
+				name += " / " + strings.Join(strings.Fields(site), " ")
+			}
+		}
+		if event.Status == "recovered" {
+			return "CertFlow · " + action + "已恢复 · " + name
+		}
+		return "CertFlow · " + action + "失败 · " + name
+	}
 	return fmt.Sprintf("CertFlow 通知：%s / %s", event.Topic, event.Status)
 }
 

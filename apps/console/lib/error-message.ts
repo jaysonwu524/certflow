@@ -5,6 +5,18 @@ type Translate = (key: TranslationKey, values?: Record<string, string | number>)
 // Workflow rows persist a stable code and an original diagnostic. Prefer the
 // localized code, but keep provider diagnostics when CertFlow has no mapping.
 const errorCodeKeys: Record<string, TranslationKey> = {
+  version_invalid: "site.invalid",
+  version_superseded: "site.changed",
+  deployment_superseded: "site.changed",
+  deployment_credential_inactive: "error.cloudCredentialUnavailable",
+  deployment_credential_unavailable: "error.cloudCredentialUnavailable",
+  invalid_deployment_credential: "error.cloudCredentialInvalid",
+  deployment_configuration_missing: "site.changed",
+  site_hostname_uncovered: "site.hostname",
+  listener_conflict: "site.conflict",
+  site_verification_mismatch: "site.mismatch",
+  site_verification_unavailable: "site.unavailable",
+  deployment_operation_failed: "site.failed",
   worker_lease_expired: "error.workerLeaseExpired",
   certificate_issue_failed: "error.certificateIssueFailed",
   certificate_renew_failed: "error.certificateRenewFailed",

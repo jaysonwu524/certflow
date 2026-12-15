@@ -3,9 +3,11 @@ package deployment
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/regenbio/certflow/apps/control-plane/internal/aliyunrpc"
@@ -39,6 +41,16 @@ func (p *Processor) Handle(ctx context.Context, claimed store.ClaimedJob, report
 		return nil
 	}); err != nil {
 		return err
+	}
+
+	if configuration.VersionInvalid {
+		return job.Permanent("version_invalid", "certificate expired, revoked or not valid yet")
+	}
+	if configuration.ListenerConflict {
+		return job.Permanent("listener_conflict", "multiple certificates are bound to this listener; unlink the conflicting site before retrying")
+	}
+	if claimed.CertificateVersionID != "" && configuration.CertificateVersionID != claimed.CertificateVersionID {
+		return job.Permanent("version_superseded", "a newer certificate version is already current")
 	}
 
 	providerName := configuration.CloudCredential.Provider
@@ -95,6 +107,14 @@ func (p *Processor) Handle(ctx context.Context, claimed store.ClaimedJob, report
 		return p.fail(claimed, err)
 	}
 
+	var leaf *x509.Certificate
+	if configuration.Hostname != "" && configuration.Protocol == "HTTPS" {
+		leaf, err = siteLeaf(configuration.Hostname, certificatePEM)
+		if err != nil {
+			return p.fail(claimed, job.Permanent("site_hostname_uncovered", "certificate does not cover the configured HTTPS hostname"))
+		}
+	}
+
 	remoteCertificateID := ""
 	if err := reporter.Step(ctx, "upload_certificate", map[string]string{"target": configuration.TargetName}, func(ctx context.Context) error {
 		if err := p.store.WithCertificateCloudAssetLock(ctx, configuration.CertificateVersionID, configuration.CloudCredential.ID, func(ctx context.Context) error {
@@ -104,6 +124,9 @@ func (p *Processor) Handle(ctx context.Context, claimed store.ClaimedJob, report
 			}
 			if err != nil {
 				return job.Retryable("deployment_configuration_load_failed", "could not reload deployment configuration", 0)
+			}
+			if latest.CertificateVersionID != configuration.CertificateVersionID || latest.CloudCredential.ID != configuration.CloudCredential.ID {
+				return job.Permanent("version_superseded", "certificate or credential changed before upload")
 			}
 			if latest.RemoteCertificateID != "" && latest.LastUploadedVersionID == configuration.CertificateVersionID {
 				if lookup, ok := provider.(cloudprovider.CertificateLookupProvider); ok {
@@ -162,18 +185,36 @@ func (p *Processor) Handle(ctx context.Context, claimed store.ClaimedJob, report
 		return p.fail(claimed, err)
 	}
 
-	if err := reporter.Step(ctx, "update_load_balancer_certificate", map[string]string{"region_id": configuration.RegionID, "listener_id": configuration.ListenerID}, func(ctx context.Context) error {
-		return classify(loadBalancer.UpdateListenerCertificate(ctx, credentials, cloudprovider.UpdateCertificateRequest{
-			RegionID:       configuration.RegionID,
-			LoadBalancerID: configuration.LoadBalancerID,
-			ListenerID:     configuration.ListenerID,
-			CertificateID:  remoteCertificateID,
-		}))
-	}); err != nil {
+	verification := ""
+	// Keep the observed result ordered with the corresponding listener write.
+	err = p.store.WithListenerLock(ctx, configuration.ListenerID, func(ctx context.Context) error {
+		if err := reporter.Step(ctx, "update_load_balancer_certificate", map[string]string{"region_id": configuration.RegionID, "listener_id": configuration.ListenerID}, func(ctx context.Context) error {
+			latest, err := p.store.LoadDeploymentConfiguration(ctx, claimed.AutomationTaskID, claimed.CertificateID, claimed.DeploymentTargetID)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return job.Retryable("deployment_configuration_load_failed", "could not confirm deployment binding", 0)
+			}
+			if err != nil || latest.VersionInvalid || latest.ListenerConflict || latest.CertificateVersionID != configuration.CertificateVersionID ||
+				latest.ListenerID != configuration.ListenerID || latest.Hostname != configuration.Hostname ||
+				latest.CloudCredential.VersionID != configuration.CloudCredential.VersionID {
+				return job.Permanent("deployment_superseded", "deployment binding or certificate changed")
+			}
+			return classify(loadBalancer.UpdateListenerCertificate(ctx, credentials, cloudprovider.UpdateCertificateRequest{
+				RegionID: configuration.RegionID, LoadBalancerID: configuration.LoadBalancerID, ListenerID: configuration.ListenerID, CertificateID: remoteCertificateID,
+			}))
+		}); err != nil {
+			return err
+		}
+		verification = verifySite(ctx, configuration.Hostname, leaf)
+		if err := p.store.MarkDeploymentSucceeded(ctx, configuration, remoteCertificateID, verification); err != nil {
+			return job.Retryable("deployment_state_save_failed", "load balancer was updated but deployment state could not be saved", 0)
+		}
+		return nil
+	})
+	if err != nil {
 		return p.fail(claimed, err)
 	}
-	if err := p.store.MarkDeploymentSucceeded(ctx, claimed.CertificateID, claimed.DeploymentTargetID, configuration.CertificateVersionID, remoteCertificateID); err != nil {
-		return job.Retryable("deployment_state_save_failed", "load balancer was updated but deployment state could not be saved", 0)
+	if verification != "unconfigured" && verification != "verified" {
+		return job.Retryable("site_verification_"+verification, "ALB updated, public HTTPS verification: "+verification, time.Minute)
 	}
 	return nil
 }

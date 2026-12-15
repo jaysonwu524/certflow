@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
@@ -135,8 +136,8 @@ func NewMetrics() *Metrics {
 		Help: "Cloud provider API requests by provider, operation and result.",
 	}, []string{"provider", "operation", "status"})
 	metrics.registry.MustRegister(
-		prometheus.NewGoCollector(),
-		prometheus.NewProcessCollector(prometheus.ProcessCollectorOpts{}),
+		collectors.NewGoCollector(),
+		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 		metrics.httpRequests,
 		metrics.httpDuration,
 		metrics.httpInFlight,

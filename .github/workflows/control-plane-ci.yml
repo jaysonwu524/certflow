@@ -55,6 +55,7 @@ jobs:
     - name: Run tests
       working-directory: ./apps/control-plane
       env:
+        CERTFLOW_TEST_DATABASE_URL: postgres://certflow:certflow@localhost:5432/certflow_test?sslmode=disable
         DATABASE_URL: postgres://certflow:certflow@localhost:5432/certflow_test?sslmode=disable
         CERTFLOW_ENCRYPTION_KEY: dGVzdC1lbmNyeXB0aW9uLWtleS0zMi1ieXRlcwo=
       run: |

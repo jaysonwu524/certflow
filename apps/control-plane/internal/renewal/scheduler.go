@@ -55,15 +55,18 @@ func (s *Scheduler) Run(ctx context.Context) {
 func (s *Scheduler) scan(ctx context.Context) {
 	started := time.Now()
 	count, err := s.store.QueueDueAutomationTasks(ctx)
+	inspections, inspectionErr := s.store.QueueSiteInspections(ctx)
+	count += inspections
+	err = errors.Join(err, inspectionErr, s.store.AlertExpiringCertificates(ctx))
+	s.refreshCertificateExpiry(ctx)
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
 			s.logger.Error("queue due automation tasks", "error", err)
-			s.observer.SchedulerFinished("failed", 0, time.Since(started))
+			s.observer.SchedulerFinished("failed", count, time.Since(started))
 		}
 		return
 	}
 	s.observer.SchedulerFinished("succeeded", count, time.Since(started))
-	s.refreshCertificateExpiry(ctx)
 	if count > 0 {
 		s.logger.Info("queued due automation jobs", "count", count)
 	}

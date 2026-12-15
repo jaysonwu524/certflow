@@ -7,32 +7,68 @@ import { useLocale } from "@/components/providers/locale-provider";
 
 type RealtimeEvent = {
   id: number;
-  topic: "certificate.status" | "execution.status" | "verification.status";
+  topic:
+    | "certificate.expiry"
+    | "certificate.incident"
+    | "certificate.status"
+    | "execution.status"
+    | "verification.status";
   resourceType: string;
   resourceId: string;
   status: string;
-  payload: { kind?: string; certificateId?: string; operation?: string; resourceType?: string };
+  payload: {
+    name?: string;
+    site?: string;
+    days?: number;
+    kind?: string;
+    certificateId?: string;
+    operation?: string;
+    resourceType?: string;
+  };
   createdAt: string;
 };
 
 const cursorStorageKey = "certflow.realtime.lastEventId";
 
 function executionLabel(kind: string | undefined, status: string, t: ReturnType<typeof useLocale>["t"]) {
-  const operation = kind === "issue" ? t("realtime.issue") : kind === "renew" ? t("realtime.renew") : kind === "upload" ? t("realtime.upload") : t("realtime.deploy");
-  if (status === "succeeded") return { message: t("realtime.succeeded").replace("{operation}", operation), variant: "success" as const };
-  if (status === "failed") return { message: t("realtime.failed").replace("{operation}", operation), variant: "danger" as const };
-  if (status === "waiting_user") return { message: t("realtime.waiting").replace("{operation}", operation), variant: "warning" as const };
+  const operation =
+    kind === "issue"
+      ? t("realtime.issue")
+      : kind === "renew"
+        ? t("realtime.renew")
+        : kind === "upload"
+          ? t("realtime.upload")
+          : t("realtime.deploy");
+  if (status === "succeeded")
+    return {
+      message: t("realtime.succeeded").replace("{operation}", operation),
+      variant: "success" as const,
+    };
+  if (status === "failed")
+    return { message: t("realtime.failed").replace("{operation}", operation), variant: "danger" as const };
+  if (status === "waiting_user")
+    return { message: t("realtime.waiting").replace("{operation}", operation), variant: "warning" as const };
   return { message: t("realtime.running").replace("{operation}", operation), variant: "default" as const };
 }
 
-function verificationLabel(resourceType: string | undefined, status: string, t: ReturnType<typeof useLocale>["t"]) {
-  const operation = resourceType === "cloud_credential"
-    ? t("realtime.cloudCredentialVerify")
-    : resourceType === "acme_account"
-      ? t("realtime.acmeVerify")
-      : t("realtime.dnsVerify");
-  if (status === "succeeded") return { message: t("realtime.succeeded").replace("{operation}", operation), variant: "success" as const };
-  if (status === "failed") return { message: t("realtime.failed").replace("{operation}", operation), variant: "danger" as const };
+function verificationLabel(
+  resourceType: string | undefined,
+  status: string,
+  t: ReturnType<typeof useLocale>["t"],
+) {
+  const operation =
+    resourceType === "cloud_credential"
+      ? t("realtime.cloudCredentialVerify")
+      : resourceType === "acme_account"
+        ? t("realtime.acmeVerify")
+        : t("realtime.dnsVerify");
+  if (status === "succeeded")
+    return {
+      message: t("realtime.succeeded").replace("{operation}", operation),
+      variant: "success" as const,
+    };
+  if (status === "failed")
+    return { message: t("realtime.failed").replace("{operation}", operation), variant: "danger" as const };
   return { message: t("realtime.running").replace("{operation}", operation), variant: "default" as const };
 }
 
@@ -66,6 +102,17 @@ export function RealtimeEvents() {
         // The browser may reject storage in private or embedded contexts.
       }
       window.dispatchEvent(new CustomEvent("certflow:realtime", { detail: event }));
+      if (event.topic === "certificate.incident") {
+        const name = [event.payload.name, event.payload.site].filter(Boolean).join(" / ");
+        const title = t(event.payload.kind === "renew" ? "notice.renew" : "notice.deploy", { name });
+        if (event.status === "recovered") toast.success(title + " · " + t("status.recovered"));
+        else toast.danger(title + " · " + t("notification.status.failed"));
+      }
+      if (event.topic === "certificate.expiry") {
+        const name = event.payload.name ?? "";
+        if (event.status === "expired") toast.danger(t("notice.expired", { name }));
+        else toast.warning(t("notice.expiry", { name, days: event.payload.days ?? 0 }));
+      }
       if (event.topic === "execution.status") {
         const notification = executionLabel(event.payload.kind, event.status, t);
         if (notification.variant === "success") toast.success(notification.message);

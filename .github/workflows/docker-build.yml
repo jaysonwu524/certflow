@@ -17,6 +17,20 @@ jobs:
   test:
     name: Test and validate
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: certflow_test
+          POSTGRES_USER: certflow
+          POSTGRES_PASSWORD: certflow
+        options: >-
+          --health-cmd "pg_isready -U certflow -d certflow_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -35,6 +49,8 @@ jobs:
           cache: true
 
       - name: Go tests and vet
+        env:
+          CERTFLOW_TEST_DATABASE_URL: postgres://certflow:certflow@localhost:5432/certflow_test?sslmode=disable
         working-directory: apps/control-plane
         run: |
           go test ./...

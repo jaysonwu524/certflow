@@ -8,11 +8,15 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
+	"io"
 	"math/big"
+	"net/url"
 	"testing"
 	"time"
 
 	"github.com/regenbio/certflow/apps/control-plane/internal/cryptobox"
+	"github.com/regenbio/certflow/apps/control-plane/internal/job"
 	"github.com/regenbio/certflow/apps/control-plane/internal/store"
 )
 
@@ -96,5 +100,13 @@ func TestBuildCertificateMaterialEncryptsValidatedMaterial(t *testing.T) {
 	plaintext, err := box.Open("certificate_version", material.ID, material.PrivateKeyCiphertext)
 	if err != nil || string(plaintext) != string(privateKeyPEM) {
 		t.Fatalf("private key ciphertext did not decrypt: %v", err)
+	}
+}
+
+func TestACMETransportFailureCanRetry(t *testing.T) {
+	err := classifyACMEError(&url.Error{Op: "POST", URL: "https://ca.invalid/", Err: io.ErrUnexpectedEOF})
+	var failure *job.Error
+	if !errors.As(err, &failure) || !failure.Retryable || failure.Code != "acme_unavailable" {
+		t.Fatalf("transport failure: %v", err)
 	}
 }

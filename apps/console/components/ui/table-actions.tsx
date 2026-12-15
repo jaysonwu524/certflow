@@ -17,7 +17,7 @@ export type TableAction = {
 // Tables use a compact action budget: the three most common commands remain
 // visible and lower-frequency or destructive commands are collected in More.
 export function TableActions({ actions }: { actions: TableAction[] }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const visibleActions = actions.slice(0, 3);
   const moreActions = actions.slice(3);
 
@@ -31,7 +31,7 @@ export function TableActions({ actions }: { actions: TableAction[] }) {
           onPress={action.onPress}
         >
           {index > 0 ? <ButtonGroup.Separator /> : null}
-          {action.isPending ? (action.pendingLabel ?? `${action.label}中`) : action.label}
+          {action.isPending ? (action.pendingLabel ?? (locale==="en" ? `${action.label}…` : `${action.label}中`)) : action.label}
         </Button>
       ))}
       {moreActions.length > 0 ? (

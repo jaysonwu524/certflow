@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import {
   Cable,
   CloudCog,
-  Boxes,
+  Globe,
   FileKey2,
   LayoutDashboard,
   Languages,
@@ -21,7 +21,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
 } from "lucide-react";
-import { Accordion, Avatar, Breadcrumbs, Button, Dropdown } from "@heroui/react";
+import { Avatar, Breadcrumbs, Button, Dropdown } from "@heroui/react";
 import { useEffect, useState, type ComponentType } from "react";
 import { useRouter } from "next/navigation";
 import { useTheme } from "@/components/providers/theme-provider";
@@ -43,6 +43,14 @@ const navigation: NavigationItem[] = [
     descriptionKey: "section.certificates",
     icon: FileKey2,
   },
+  {
+    href: "/sites",
+    labelKey: "nav.sites",
+    descriptionKey: "section.sites",
+    icon: Globe,
+  },
+];
+const advanced: NavigationItem[] = [
   {
     href: "/automations",
     labelKey: "nav.automations",
@@ -85,7 +93,11 @@ const profileItem: NavigationItem = {
 function NavigationLink({ item, onNavigate }: { item: NavigationItem; onNavigate?: () => void }) {
   const pathname = usePathname();
   const { t } = useLocale();
-  const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+  const active =
+    pathname === item.href ||
+    pathname.startsWith(`${item.href}/`) ||
+    (item === settingsItem &&
+      [...resources, ...advanced, profileItem].some((entry) => entry.href === pathname));
   const Icon = item.icon;
 
   return (
@@ -102,49 +114,6 @@ function NavigationLink({ item, onNavigate }: { item: NavigationItem; onNavigate
   );
 }
 
-function CollapsedNavigationGroup({
-  icon: Icon,
-  items,
-  labelKey,
-}: {
-  icon: NavigationItem["icon"];
-  items: NavigationItem[];
-  labelKey: TranslationKey;
-}) {
-  const pathname = usePathname();
-  const router = useRouter();
-  const { t } = useLocale();
-  const activeItem = items.find((item) => pathname === item.href || pathname.startsWith(`${item.href}/`));
-
-  return (
-    <Dropdown>
-      <Dropdown.Trigger
-        className={`nav-collapsed-menu-trigger ${activeItem ? "nav-collapsed-menu-trigger-active" : ""}`}
-        aria-label={t(labelKey)}
-      >
-        <Icon size={18} strokeWidth={1.8} />
-      </Dropdown.Trigger>
-      <Dropdown.Popover placement="right top">
-        <Dropdown.Menu
-          selectedKeys={activeItem ? [activeItem.href] : []}
-          selectionMode="single"
-          onAction={(key) => router.push(String(key))}
-        >
-          {items.map((item) => {
-            const ItemIcon = item.icon;
-            return (
-              <Dropdown.Item id={item.href} key={item.href}>
-                <ItemIcon size={16} />
-                {t(item.labelKey)}
-              </Dropdown.Item>
-            );
-          })}
-        </Dropdown.Menu>
-      </Dropdown.Popover>
-    </Dropdown>
-  );
-}
-
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -153,28 +122,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [navOpen, setNavOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [currentUser, setCurrentUser] = useState<{ email: string; role: string } | null>(null);
-  const resourceActive = resources.some(
-    (item) => pathname === item.href || pathname.startsWith(`${item.href}/`),
-  );
-  const operationsActive = navigation.some(
-    (item) => pathname === item.href || pathname.startsWith(`${item.href}/`),
-  );
-  const [expandedKeys, setExpandedKeys] = useState<Set<string>>(
-    () => new Set([...(resourceActive ? ["resources"] : []), ...(operationsActive ? ["operations"] : [])]),
-  );
-  const activeExpandedKeys = new Set([
-    ...expandedKeys,
-    ...(resourceActive ? ["resources"] : []),
-    ...(operationsActive ? ["operations"] : []),
-  ]);
   const activeItem = [
     ...navigation,
+    ...advanced,
     ...resources,
     dashboardItem,
     profileItem,
-    ...(currentUser?.role === "admin" ? [settingsItem] : []),
+    settingsItem,
   ].find((item) => pathname === item.href || pathname.startsWith(`${item.href}/`));
-  const isAdmin = currentUser?.role === "admin";
+
   const selectedTheme = theme ?? "system";
   useEffect(() => {
     if (pathname === "/" || pathname === "/login" || pathname === "/register") return;
@@ -234,64 +190,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="nav-group nav-group-primary">
             <NavigationLink item={dashboardItem} onNavigate={() => setNavOpen(false)} />
           </div>
-          {sidebarCollapsed ? (
-            <div className="nav-collapsed-groups">
-              <CollapsedNavigationGroup icon={Boxes} items={resources} labelKey="nav.resources" />
-              <CollapsedNavigationGroup icon={FileKey2} items={navigation} labelKey="nav.operations" />
-            </div>
-          ) : (
-            <Accordion
-              className="nav-accordion"
-              hideSeparator
-              allowsMultipleExpanded
-              expandedKeys={activeExpandedKeys}
-              onExpandedChange={(keys) => setExpandedKeys(new Set(Array.from(keys).map(String)))}
-            >
-              <Accordion.Item id="resources" className="nav-accordion-item">
-                <Accordion.Heading className="nav-accordion-heading">
-                  <Accordion.Trigger
-                    className={`nav-accordion-trigger ${resourceActive ? "nav-accordion-trigger-active" : ""}`}
-                    aria-label={t("nav.resources")}
-                  >
-                    <Boxes size={18} strokeWidth={1.8} />
-                    <span>{t("nav.resources")}</span>
-                    <Accordion.Indicator />
-                  </Accordion.Trigger>
-                </Accordion.Heading>
-                <Accordion.Panel className="nav-accordion-panel">
-                  <Accordion.Body className="nav-accordion-body">
-                    {resources.map((item) => (
-                      <NavigationLink item={item} key={item.href} onNavigate={() => setNavOpen(false)} />
-                    ))}
-                  </Accordion.Body>
-                </Accordion.Panel>
-              </Accordion.Item>
-              <Accordion.Item id="operations" className="nav-accordion-item">
-                <Accordion.Heading className="nav-accordion-heading">
-                  <Accordion.Trigger
-                    className={`nav-accordion-trigger ${operationsActive ? "nav-accordion-trigger-active" : ""}`}
-                    aria-label={t("nav.operations")}
-                  >
-                    <FileKey2 size={18} strokeWidth={1.8} />
-                    <span>{t("nav.operations")}</span>
-                    <Accordion.Indicator />
-                  </Accordion.Trigger>
-                </Accordion.Heading>
-                <Accordion.Panel className="nav-accordion-panel">
-                  <Accordion.Body className="nav-accordion-body">
-                    {navigation.map((item) => (
-                      <NavigationLink item={item} key={item.href} onNavigate={() => setNavOpen(false)} />
-                    ))}
-                  </Accordion.Body>
-                </Accordion.Panel>
-              </Accordion.Item>
-            </Accordion>
-          )}
-          {isAdmin ? (
-            <div className="nav-group nav-group-settings">
-              <NavigationLink item={settingsItem} onNavigate={() => setNavOpen(false)} />
-            </div>
-          ) : null}
+          <div className="nav-group">
+            {navigation.map((item) => (
+              <NavigationLink item={item} key={item.href} onNavigate={() => setNavOpen(false)} />
+            ))}
+            <NavigationLink item={settingsItem} onNavigate={() => setNavOpen(false)} />
+          </div>
         </nav>
         {sidebarCollapsed ? (
           <div className="sidebar-nav-footer">
@@ -312,7 +216,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="app-header-context">
             <Breadcrumbs>
               <Breadcrumbs.Item href="/dashboard">CertFlow</Breadcrumbs.Item>
-              {resourceActive ? <Breadcrumbs.Item>{t("nav.resources")}</Breadcrumbs.Item> : null}
+              {resources.includes(activeItem!) || advanced.includes(activeItem!) ? (
+                <Breadcrumbs.Item href="/settings">{t("nav.settings")}</Breadcrumbs.Item>
+              ) : null}
               <Breadcrumbs.Item>{t(activeItem?.labelKey ?? "nav.dashboard")}</Breadcrumbs.Item>
             </Breadcrumbs>
             <p className="app-header-description">{t(activeItem?.descriptionKey ?? "section.dashboard")}</p>
@@ -370,7 +276,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
             {currentUser ? (
               <Dropdown>
-                <Dropdown.Trigger className="account-trigger">
+                <Dropdown.Trigger className="account-trigger" aria-label={currentUser.email}>
                   <Avatar className="account-avatar" size="sm">
                     <Avatar.Fallback>
                       <UserCircle size={16} aria-hidden="true" />

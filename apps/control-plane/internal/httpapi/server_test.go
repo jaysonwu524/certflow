@@ -244,3 +244,14 @@ func TestValidateAutomation(t *testing.T) {
 		}
 	}
 }
+
+func TestSiteVerificationHostname(t *testing.T) {
+	for _, host := range []string{"", "*.example.org", "https://example.org", "127.0.0.1", "a..example.org", "example.org:443", "a-.example.org"} {
+		if validSiteHostname(host) {
+			t.Errorf("unexpected hostname %q", host)
+		}
+	}
+	if !validSiteHostname("api.example.org") {
+		t.Fatal("expected valid hostname")
+	}
+}

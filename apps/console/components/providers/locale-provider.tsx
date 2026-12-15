@@ -1,5 +1,6 @@
 "use client";
 
+import { I18nProvider } from "@react-aria/i18n";
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 
@@ -15,7 +16,12 @@ export const messages = {
   "nav.certificates": { "zh-CN": "证书", en: "Certificates" },
   "nav.automations": { "zh-CN": "自动化", en: "Automations" },
   "nav.executions": { "zh-CN": "执行记录", en: "Execution History" },
-  "nav.settings": { "zh-CN": "系统设置", en: "System Settings" },
+  "nav.settings": { "zh-CN": "设置", en: "Settings" },
+  "nav.sites": { "zh-CN": "网站", en: "Sites" },
+  "section.sites": {
+    "zh-CN": "连接阿里云 ALB 监听器，管理网站证书同步",
+    en: "Connect Aliyun ALB listeners for certificate updates",
+  },
   "account.profile": { "zh-CN": "个人中心", en: "Profile" },
   "account.logout": { "zh-CN": "退出登录", en: "Sign out" },
   "account.admin": { "zh-CN": "管理员", en: "Administrator" },
@@ -217,8 +223,8 @@ export const messages = {
     en: "Track issuance, deployment, and notification runs",
   },
   "section.settings": {
-    "zh-CN": "配置系统邮件服务与管理选项",
-    en: "Configure system email and administration options",
+    "zh-CN": "管理签发账户、云服务和通知",
+    en: "Manage integrations and notifications",
   },
   "section.profile": {
     "zh-CN": "查看账户信息并维护登录安全",
@@ -1007,10 +1013,10 @@ export const messages = {
     en: "The account key is encrypted and is never returned by the details view or API.",
   },
   "acme.status.error": { "zh-CN": "错误", en: "Error" },
-  "certificate.create": { "zh-CN": "新建证书", en: "Create certificate" },
+  "certificate.create": { "zh-CN": "申请证书", en: "Request certificate" },
   "certificate.createDescription": {
-    "zh-CN": "创建后会自动排队签发；自动续期、SSL 上传和 ALB 更新在自动化中配置。",
-    en: "The certificate is queued for issuance after creation. Configure renewal, SSL upload, and ALB updates in Automations.",
+    "zh-CN": "选择域名和网站，签发后自动同步。",
+    en: "Choose domains and sites to sync after issuance.",
   },
   "certificate.stepIdentity": { "zh-CN": "证书身份", en: "Certificate identity" },
   "certificate.stepValidation": { "zh-CN": "签发验证", en: "Issuance validation" },
@@ -1056,8 +1062,8 @@ export const messages = {
   },
   "certificate.renewBeforeDays": { "zh-CN": "提前续期天数", en: "Renew before (days)" },
   "certificate.renewalHint": {
-    "zh-CN": "证书本身不再单独配置自动续期。请在“自动化”中创建定期续期、SSL 上传或 ALB 更新任务。",
-    en: "Certificates do not configure automatic renewal directly. Create scheduled renewal, SSL upload, or ALB update tasks in Automations.",
+    "zh-CN": "在证书详情中管理自动续期和关联网站。",
+    en: "Manage renewal and linked sites in the certificate details.",
   },
   "certificate.domainDuplicate": { "zh-CN": "域名重复：{domain}", en: "Duplicate domain: {domain}" },
   "certificate.domainInvalid": { "zh-CN": "域名格式无效：{domain}", en: "Invalid domain format: {domain}" },
@@ -1095,6 +1101,39 @@ export const messages = {
   "certificate.expiredDays": { "zh-CN": "已过期 {days} 天", en: "Expired {days} days ago" },
   "certificate.expiresToday": { "zh-CN": "今天到期", en: "Expires today" },
   "certificate.daysRemaining": { "zh-CN": "剩余 {days} 天", en: "{days} days remaining" },
+  "status.recovered": { "zh-CN": "已恢复", en: "Recovered" },
+  "notice.expiry": { "zh-CN": "{name} 将在 {days} 天内到期", en: "{name} expires within {days} days" },
+  "notice.expired": { "zh-CN": "{name} 已过期", en: "{name} has expired" },
+  "notice.renew": { "zh-CN": "{name} · 证书续签", en: "{name} · Renewal" },
+  "notice.deploy": { "zh-CN": "{name} · 网站同步", en: "{name} · Site sync" },
+  "site.invalid": {
+    "zh-CN": "证书已过期、已吊销或尚未生效，请检查证书版本。",
+    en: "The certificate is expired, revoked or not yet valid.",
+  },
+  "site.changed": {
+    "zh-CN": "网站绑定或证书版本已变更，请刷新后重试。",
+    en: "The site or certificate changed. Refresh and retry.",
+  },
+  "site.hostname": {
+    "zh-CN": "证书未覆盖验证域名，请检查网站域名和证书。",
+    en: "The certificate does not cover the site hostname.",
+  },
+  "site.conflict": {
+    "zh-CN": "监听器关联了多张证书，请先解除冲突绑定。",
+    en: "Unlink conflicting certificates from this listener.",
+  },
+  "site.mismatch": {
+    "zh-CN": "公网证书指纹仍不匹配，请检查代理和 DNS 指向。",
+    en: "Public fingerprint differs. Check DNS and any proxy.",
+  },
+  "site.unavailable": {
+    "zh-CN": "暂时无法验证公网 HTTPS，请检查域名和证书链。",
+    en: "HTTPS verification failed. Check the hostname and chain.",
+  },
+  "site.failed": {
+    "zh-CN": "网站更新失败，请检查监听器和云端权限。",
+    en: "Site update failed. Check the listener and permissions.",
+  },
 } as const;
 
 export type TranslationKey = keyof typeof messages;
@@ -1131,7 +1170,11 @@ export function LocaleProvider({ children, initialLocale }: { children: ReactNod
     [locale, router],
   );
 
-  return <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>;
+  return (
+    <LocaleContext.Provider value={value}>
+      <I18nProvider locale={locale}>{children}</I18nProvider>
+    </LocaleContext.Provider>
+  );
 }
 
 export function useLocale() {

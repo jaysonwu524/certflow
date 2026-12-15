@@ -1,3 +1,4 @@
+import { cookies } from "next/headers";
 import { PageHeader } from "@/components/layout/page-header";
 import { CloudCredentialManager } from "@/features/credentials/components/cloud-credential-manager";
 import { ACMEAccountManager } from "@/features/credentials/components/acme-account-manager";
@@ -7,7 +8,7 @@ import { CircleSlash } from "lucide-react";
 
 export default async function ConfigurationPage({ params }: { params: Promise<{ section: string }> }) {
   const { section } = await params;
-  const fallback = { title: "配置", description: "CertFlow 配置" };
+
   if (section === "cloud-credentials") {
     const { credentials } = await getCloudCredentials();
     return <CloudCredentialManager credentials={credentials} />;
@@ -24,9 +25,10 @@ export default async function ConfigurationPage({ params }: { params: Promise<{ 
     return <DNSAccountManager accounts={accounts} cloudCredentials={credentials} unavailable={accountsUnavailable || credentialsUnavailable} />;
   }
 
+  const en=(await cookies()).get("certflow_locale")?.value==="en";
   return (
     <>
-      <PageHeader title={fallback.title} description={fallback.description} />
+      <PageHeader title={en?"Settings":"配置"} description={en?"CertFlow settings":"CertFlow 配置"} />
       <section className="panel">
         <div className="resource-empty-state resource-empty-state-empty" role="status">
           <span className="resource-empty-state-icon" aria-hidden="true">
@@ -34,8 +36,8 @@ export default async function ConfigurationPage({ params }: { params: Promise<{ 
           </span>
           <div className="resource-empty-state-content">
             <div className="resource-empty-state-copy">
-              <strong>未找到该配置资源</strong>
-              <p>请从侧边栏选择一个可用的资源管理页面。</p>
+              <strong>{en?"Configuration not found":"未找到该配置资源"}</strong>
+              <p>{en?"Select an available page in the sidebar.":"请从侧边栏选择一个可用的资源管理页面。"}</p>
             </div>
           </div>
         </div>

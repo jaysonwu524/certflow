@@ -122,6 +122,8 @@ type AdminResourceOwner struct {
 }
 
 type CertificateSummary struct {
+	AutoRenew      bool       `json:"autoRenew"`
+	SiteCount      int        `json:"siteCount"`
 	ID             string     `json:"id"`
 	Name           string     `json:"name"`
 	Domains        []string   `json:"domains"`
@@ -166,14 +168,21 @@ type CertificateResourceReference struct {
 }
 
 type CertificateAutomationReference struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	ActionType string `json:"actionType"`
-	Enabled    bool   `json:"enabled"`
-	LastStatus string `json:"lastStatus"`
+	NextRunAt  time.Time `json:"nextRunAt"`
+	ID         string    `json:"id"`
+	Name       string    `json:"name"`
+	ActionType string    `json:"actionType"`
+	Enabled    bool      `json:"enabled"`
+	LastStatus string    `json:"lastStatus"`
 }
 
 type CertificateDeploymentReference struct {
+	ErrorCode      string     `json:"errorCode"`
+	Hostname       string     `json:"hostname"`
+	Status         string     `json:"status"`
+	Fingerprint    string     `json:"fingerprint"`
+	Verification   string     `json:"verification"`
+	VerifiedAt     *time.Time `json:"verifiedAt"`
 	ID             string     `json:"id"`
 	TargetID       string     `json:"targetId"`
 	TargetName     string     `json:"targetName"`
@@ -214,6 +223,8 @@ type ExecutionSummary struct {
 }
 
 type CreateCertificateInput struct {
+	AutoRenew           bool     `json:"autoRenew"`
+	DeploymentTargetIDs []string `json:"deploymentTargetIds"`
 	Name                string   `json:"name"`
 	AcmeAccountID       string   `json:"acmeAccountId"`
 	DefaultDNSAccountID string   `json:"defaultDnsAccountId"`
@@ -295,6 +306,19 @@ type CreateDNSAccountInput struct {
 }
 
 type DeploymentTargetSummary struct {
+	CertificateID   string     `json:"certificateId"`
+	CertificateName string     `json:"certificateName"`
+	AutoDeploy      bool       `json:"autoDeploy"`
+	NotAfter        *time.Time `json:"notAfter"`
+	InstalledUntil  *time.Time `json:"installedUntil"`
+	SyncStatus      string     `json:"syncStatus"`
+	Verification    string     `json:"verification"`
+	CheckedAt       *time.Time `json:"checkedAt"`
+	DeployedAt      *time.Time `json:"deployedAt"`
+	ErrorCode       string     `json:"errorCode"`
+
+	ListenerBound     bool      `json:"listenerBound"`
+	Hostname          string    `json:"hostname"`
 	ID                string    `json:"id"`
 	Name              string    `json:"name"`
 	CloudCredentialID string    `json:"cloudCredentialId"`
@@ -307,6 +331,7 @@ type DeploymentTargetSummary struct {
 }
 
 type CreateDeploymentTargetInput struct {
+	Hostname          string `json:"hostname"`
 	Name              string `json:"name"`
 	CloudCredentialID string `json:"cloudCredentialId"`
 	RegionID          string `json:"regionId"`
