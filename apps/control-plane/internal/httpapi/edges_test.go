@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -35,6 +36,9 @@ type fakeEdge struct {
 }
 
 func (f *fakeEdge) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Host == "demo-assets.oss-cn-shanghai.aliyuncs.com" {
+		return f.oss(r)
+	}
 	if err := r.ParseForm(); err != nil {
 		return nil, err
 	}
@@ -71,6 +75,42 @@ func (f *fakeEdge) RoundTrip(r *http.Request) (*http.Response, error) {
 		panic("unexpected operation " + r.Form.Get("Action"))
 	}
 	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}}, nil
+}
+
+func (f *fakeEdge) oss(r *http.Request) (*http.Response, error) {
+	const host = "static.example.org"
+	const target = "oss/" + host
+	var body string
+	switch r.Method {
+	case "GET":
+		cert := ""
+		if id := f.current[target]; id != "" {
+			cert = "<Certificate><Type>CAS</Type><CertId>" + id + "-cn-hangzhou</CertId><Status>Enabled</Status></Certificate>"
+		}
+		body = "<ListCnameResult><Bucket>demo-assets</Bucket><Owner>account-test</Owner><Cname><Domain>" + host + "</Domain><Status>Enabled</Status>" + cert + "</Cname><Cname><Domain>disabled.example.org</Domain><Status>Disabled</Status></Cname></ListCnameResult>"
+	case "POST":
+		var payload struct {
+			Domain   string `xml:"Cname>Domain"`
+			CertID   string `xml:"Cname>CertificateConfiguration>CertId"`
+			Previous string `xml:"Cname>CertificateConfiguration>PreviousCertId"`
+			Force    bool   `xml:"Cname>CertificateConfiguration>Force"`
+		}
+		if err := xml.NewDecoder(r.Body).Decode(&payload); err != nil {
+			return nil, err
+		}
+		old := f.current[target]
+		if payload.Domain != host || (old == "") != payload.Force || (old != "" && payload.Previous != old+"-cn-hangzhou") || !strings.HasSuffix(payload.CertID, "-cn-hangzhou") {
+			panic("unsafe OSS switch")
+		}
+		f.writes++
+		f.current[target] = strings.TrimSuffix(payload.CertID, "-cn-hangzhou")
+		if f.lost {
+			return nil, context.DeadlineExceeded
+		}
+	default:
+		panic("unexpected OSS action")
+	}
+	return &http.Response{Request: r, StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{"X-Oss-Request-Id": {"oss-test"}}}, nil
 }
 
 func TestEdgeFlow(t *testing.T) {
@@ -120,7 +160,7 @@ func TestEdgeFlow(t *testing.T) {
 	server := New(db, box)
 	defer server.StopRealtimeStreams()
 	router := server.Router()
-	request := func(owner, body string, want int) store.EdgePlan {
+	rawRequest := func(owner, body string, want int) []byte {
 		t.Helper()
 		session, err := db.CreateSession(ctx, store.User{ID: owner}, time.Hour)
 		check(err)
@@ -138,9 +178,14 @@ func TestEdgeFlow(t *testing.T) {
 		if strings.Contains(w.Body.String(), "access_key") || strings.Contains(w.Body.String(), revision) || (owner == other && strings.Contains(w.Body.String(), cert)) {
 			t.Fatal("information leak")
 		}
+		return w.Body.Bytes()
+	}
+	request := func(owner, body string, want int) store.EdgePlan {
+		t.Helper()
+		raw := rawRequest(owner, body, want)
 		var result store.EdgePlan
 		if want == 200 {
-			check(json.Unmarshal(w.Body.Bytes(), &result))
+			check(json.Unmarshal(raw, &result))
 		}
 		return result
 	}
@@ -260,6 +305,56 @@ func TestEdgeFlow(t *testing.T) {
 		t.Fatal("old lease overwrote newer result")
 	}
 	request(user, action(crash.ID, "cancel"), 200)
+	// OSS discovery and preview only read the selected account's bucket.
+	ossRequest := func(verb, host string) string {
+		return fmt.Sprintf(`{"action":%q,"credential":%q,"certificate":%q,"host":%q,"product":"oss","bucket":"demo-assets","region":"cn-shanghai","follow":true}`, verb, cred, cert, host)
+	}
+	const name = "static.example.org"
+	list := ossRequest("domains", "")
+	rawRequest(other, list, 422)
+	if body := strings.TrimSpace(string(rawRequest(user, list, 200))); body != `{"domains":["static.example.org"]}` {
+		t.Fatal(body)
+	}
+	preview("oss", name, 422)
+	request(user, strings.Replace(list, "oss", "cdn", 1), 422)
+	request(user, ossRequest("preview", "missing.example.org"), 422)
+	request(user, ossRequest("preview", "disabled.example.org"), 422)
+	setup := request(user, ossRequest("preview", name), 200)
+	if setup.Baseline.Kind != "none" || setup.Region != "cn-shanghai" || setup.Bucket != "demo-assets" {
+		t.Fatal(setup)
+	}
+	request(user, action(setup.ID, "confirm"), 422)
+	approve := fmt.Sprintf(`{"action":"confirm","id":%q,"acknowledgeFirstInstall":true}`, setup.ID)
+	mock.current["oss/"+name] = "777"
+	request(user, approve, 409)
+	mock.current["oss/"+name] = ""
+	request(user, approve, 200)
+	request(user, ossRequest("preview", name), 409)
+	if mock.writes != 3 || mock.uploads != 2 {
+		t.Fatal("preview mutated cloud")
+	}
+	installed := run("active")
+	if installed.Request != "oss-test" || installed.Observed.ID != "901" || mock.writes != 4 || mock.uploads != 2 {
+		t.Fatal(installed)
+	}
+	request(user, action(setup.ID, "check"), 200)
+	run("active")
+	issue()
+	check(db.ScheduleEdges(ctx))
+	mock.lost = true
+	renewed := run("active")
+	mock.lost = false
+	if renewed.Baseline.ID != "901" || renewed.Observed.ID != "903" || len(renewed.History) != 1 || mock.writes != 5 || mock.uploads != 3 {
+		t.Fatal(renewed)
+	}
+	issue()
+	check(db.ScheduleEdges(ctx))
+	mock.current["oss/"+name] = "777"
+	if res := run("review"); res.Reason != "changed" {
+		t.Fatal(res)
+	}
+	request(user, action(setup.ID, "cancel"), 200)
+	check(db.ScheduleEdges(ctx))
 	rotated := preview("cdn", host, 200)
 	request(user, action(rotated.ID, "confirm"), 200)
 	exec("UPDATE cloud_credentials SET status='disabled' WHERE id=$1", cred)
@@ -268,7 +363,7 @@ func TestEdgeFlow(t *testing.T) {
 	}
 	var n int
 	check(conn.QueryRow(ctx, `SELECT (SELECT count(*) FROM jobs)+(SELECT count(*) FROM certificate_deployments)`).Scan(&n))
-	if n != 0 || mock.writes != 3 || mock.uploads != 2 {
+	if n != 0 || mock.writes != 5 || mock.uploads != 3 {
 		t.Fatal("unexpected side effect")
 	}
 }

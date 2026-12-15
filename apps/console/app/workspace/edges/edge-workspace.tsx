@@ -8,6 +8,7 @@ import {
   Button,
   Card,
   Chip,
+  Checkbox,
   EmptyState,
   Form,
   Input,
@@ -45,6 +46,8 @@ type Plan = {
   until: string;
   account: string;
   product: string;
+  region?: string;
+  bucket?: string;
   host: string;
   follow: boolean;
   baseline: Binding;
@@ -81,6 +84,11 @@ export function EdgeWorkspace({ accounts, unavailable }: { accounts: Choice[]; u
   const [credential, setCredential] = useState(accounts.length === 1 ? accounts[0].id : "");
   const [certificate, setCertificate] = useState(selected);
   const [product, setProduct] = useState("cdn");
+  const oss = product === "oss";
+  const [region, setRegion] = useState("");
+  const [bucket, setBucket] = useState("");
+  const [domains, setDomains] = useState<string[]>();
+  const [acknowledged, setAcknowledged] = useState(false);
   const [value, setValue] = useState("");
   const [follow, setFollow] = useState(false);
   const [dialog, setDialog] = useState<Plan>();
@@ -101,6 +109,33 @@ export function EdgeWorkspace({ accounts, unavailable }: { accounts: Choice[]; u
   const live = plans.filter((p) => p.state !== "cancelled");
   const stopped = plans.filter((p) => p.state === "cancelled");
   const preview = dialog?.state === "preview";
+  const firstInstall = preview && dialog.product === "oss" && dialog.baseline.kind === "none";
+  const location = oss ? { region: region.trim(), bucket: bucket.trim() } : {};
+  const ready = covered && credential && !unavailable && !isError && (!oss || domains?.includes(host));
+
+  function clearTarget() {
+    setDomains(undefined);
+    setValue("");
+    setError("");
+  }
+  async function loadDomains() {
+    if (pending) return;
+    clearTarget();
+    setPending(true);
+    try {
+      const result = await apiRequest<{ domains: string[] }>(endpoint, {
+        method: "POST",
+        body: { action: "domains", product, credential, ...location },
+      });
+      setDomains(result.domains);
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : zh ? "读取自定义域名失败。" : "Could not load custom domains.",
+      );
+    } finally {
+      setPending(false);
+    }
+  }
 
   async function act(action: "preview" | "confirm" | "cancel" | "check", item?: Plan) {
     if (pending) return;
@@ -108,9 +143,12 @@ export function EdgeWorkspace({ accounts, unavailable }: { accounts: Choice[]; u
     setPending(true);
     try {
       if (action === "preview") {
-        setDialog(await post({ action, certificate: cert?.id, credential, product, host, follow }));
+        setAcknowledged(false);
+        setDialog(
+          await post({ action, certificate: cert?.id, credential, product, host, follow, ...location }),
+        );
       } else {
-        await post({ action, id: item?.id });
+        await post({ action, id: item?.id, acknowledgeFirstInstall: firstInstall && acknowledged });
         setDialog(undefined);
         if (action === "confirm") setValue("");
         await refetch();
@@ -153,7 +191,7 @@ export function EdgeWorkspace({ accounts, unavailable }: { accounts: Choice[]; u
   return (
     <div className={w.workspace}>
       <div className={w.heading}>
-        <h1>{zh ? "边缘证书部署" : "Edge certificates"}</h1>
+        <h1>{zh ? "阿里云证书部署" : "Aliyun certificate deployment"}</h1>
         <div className={w.actions}>
           <Link href={selected ? "/workspace?selected=" + encodeURIComponent(selected) : "/workspace"}>
             <ArrowLeft size={16} />
@@ -187,30 +225,37 @@ export function EdgeWorkspace({ accounts, unavailable }: { accounts: Choice[]; u
               className={s.stack}
               onSubmit={(event) => {
                 event.preventDefault();
-                if (covered && credential) void act("preview");
+                if (ready) void act("preview");
               }}
             >
               <Card className={s.panel}>
-                <h2>{zh ? "配置加速域名" : "Set up an acceleration domain"}</h2>
+                <h2>{zh ? "配置部署目标" : "Deployment target"}</h2>
                 <div className={s.pair}>
                   <SelectField
                     label={zh ? "阿里云账户" : "Aliyun account"}
                     value={credential}
-                    onChange={setCredential}
+                    onChange={(key) => {
+                      setCredential(key);
+                      clearTarget();
+                    }}
                     isDisabled={!accounts.length || pending}
                     placeholder={zh ? "选择云凭证" : "Select credential"}
                   >
                     {choices(accounts)}
                   </SelectField>
                   <SelectField
-                    label={zh ? "加速产品" : "Product"}
+                    label={zh ? "云产品" : "Product"}
                     value={product}
-                    onChange={setProduct}
+                    onChange={(key) => {
+                      setProduct(key);
+                      clearTarget();
+                    }}
                     isDisabled={pending}
                   >
                     {choices([
                       { id: "cdn", name: "CDN" },
                       { id: "dcdn", name: "DCDN" },
+                      { id: "oss", name: "OSS" },
                     ])}
                   </SelectField>
                 </div>
@@ -236,21 +281,98 @@ export function EdgeWorkspace({ accounts, unavailable }: { accounts: Choice[]; u
                     {zh ? "覆盖域名" : "Covered names"} · {cert.domains.join(" · ")}
                   </small>
                 )}
-                <TextField isRequired isDisabled={pending} className="w-full">
-                  <Label>{zh ? "加速域名" : "Acceleration domain"}</Label>
-                  <Input
-                    placeholder="static.example.com"
-                    value={value}
-                    onChange={(e) => setValue(e.target.value)}
-                    autoCapitalize="none"
-                    autoComplete="off"
-                    spellCheck={false}
-                  />
-                </TextField>
+                {oss ? (
+                  <>
+                    <div className={s.pair}>
+                      <TextField
+                        isRequired
+                        isDisabled={pending}
+                        className="w-full"
+                        value={region}
+                        onChange={(v) => {
+                          setRegion(v);
+                          clearTarget();
+                        }}
+                      >
+                        <Label>{zh ? "Bucket 地域 ID" : "Bucket region ID"}</Label>
+                        <Input
+                          placeholder="cn-shanghai"
+                          autoCapitalize="none"
+                          autoComplete="off"
+                          spellCheck={false}
+                        />
+                      </TextField>
+                      <TextField
+                        isRequired
+                        isDisabled={pending}
+                        className="w-full"
+                        value={bucket}
+                        onChange={(v) => {
+                          setBucket(v);
+                          clearTarget();
+                        }}
+                      >
+                        <Label>{zh ? "Bucket 名称" : "Bucket name"}</Label>
+                        <Input
+                          placeholder="demo-assets"
+                          autoCapitalize="none"
+                          autoComplete="off"
+                          spellCheck={false}
+                        />
+                      </TextField>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      isDisabled={pending || !credential || unavailable || !region.trim() || !bucket.trim()}
+                      onPress={() => void loadDomains()}
+                    >
+                      <RotateCw size={16} />
+                      {zh ? "读取自定义域名" : "Load custom domains"}
+                    </Button>
+                    {domains?.length ? (
+                      <SelectField
+                        label={zh ? "OSS 自定义域名" : "OSS custom domain"}
+                        value={value}
+                        onChange={setValue}
+                        isDisabled={pending}
+                        placeholder={zh ? "选择已绑定的域名" : "Choose a mapped domain"}
+                      >
+                        {choices(domains.map((name) => ({ id: name, name })))}
+                      </SelectField>
+                    ) : domains ? (
+                      <Alert status="warning">
+                        <Alert.Content>
+                          {zh
+                            ? "未找到可部署的域名。请检查 Bucket 的域名绑定、启用状态及证书来源。"
+                            : "No eligible domains. Check the bucket mappings, status and certificate source."}
+                        </Alert.Content>
+                      </Alert>
+                    ) : (
+                      <small>
+                        {zh
+                          ? "只读取此 Bucket 已绑定的自定义域名。地域 ID 无需加 oss- 前缀。"
+                          : "Only existing mappings on this bucket are read. Omit the oss- prefix from the region ID."}
+                      </small>
+                    )}
+                  </>
+                ) : (
+                  <TextField isRequired isDisabled={pending} className="w-full">
+                    <Label>{zh ? "加速域名" : "Acceleration domain"}</Label>
+                    <Input
+                      placeholder="static.example.com"
+                      value={value}
+                      onChange={(e) => setValue(e.target.value)}
+                      autoCapitalize="none"
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                  </TextField>
+                )}
                 {cert && host && !covered && (
                   <small className={w.warn}>
                     {zh
-                      ? "请填写证书覆盖的具体域名。"
+                      ? "请选择证书覆盖的具体域名。"
                       : "Enter a specific hostname covered by this certificate."}
                   </small>
                 )}
@@ -272,12 +394,8 @@ export function EdgeWorkspace({ accounts, unavailable }: { accounts: Choice[]; u
                       : "Deploy the confirmed version once."}
                 </small>
                 {!dialog && warning}
-                <Button
-                  type="submit"
-                  variant="primary"
-                  isDisabled={pending || !credential || !covered || unavailable || isError}
-                >
-                  {pending && !dialog ? <Spinner size="sm" /> : <Globe size={16} />}
+                <Button type="submit" variant="primary" isDisabled={pending || !ready}>
+                  {pending && !dialog && !!host ? <Spinner size="sm" /> : <Globe size={16} />}
                   {zh ? "预览变更" : "Preview changes"}
                 </Button>
               </Card>
@@ -288,7 +406,7 @@ export function EdgeWorkspace({ accounts, unavailable }: { accounts: Choice[]; u
               </h2>
               {live.length === 0 && (
                 <EmptyState>
-                  <p>{zh ? "暂无进行中的边缘部署" : "No active edge deployments"}</p>
+                  <p>{zh ? "暂无进行中的部署" : "No active deployments"}</p>
                 </EmptyState>
               )}
               {live.map(record)}
@@ -302,16 +420,20 @@ export function EdgeWorkspace({ accounts, unavailable }: { accounts: Choice[]; u
           <Card className={s.panel}>
             <h2>{zh ? "部署范围" : "Deployment scope"}</h2>
             <p>
-              {zh
-                ? "每次更新一个已启用 HTTPS 的加速域名。仅支持杭州证书中心，不修改 DNS 或 ALB 源站。"
-                : "Update one HTTPS-enabled domain using Hangzhou CAS. DNS and ALB origins stay unchanged."}
+              {oss
+                ? zh
+                  ? "为已启用的 OSS 自定义域名首次配置证书，或更换已有的杭州 CAS 证书。请先在 OSS 完成域名绑定。无需修改 DNS。"
+                  : "Install a first certificate or replace a Hangzhou CAS certificate on an enabled OSS domain. Map the domain in OSS first. DNS stays unchanged."
+                : zh
+                  ? "每次更新一个已启用 HTTPS 的加速域名。仅支持杭州证书中心，不修改 DNS 或 ALB 源站。"
+                  : "Update one HTTPS-enabled domain using Hangzhou CAS. DNS and ALB origins stay unchanged."}
             </p>
             <div className={s.line}>
               <div>
                 <b>{zh ? "预览只读" : "Read-only preview"}</b>
                 <small>
                   {zh
-                    ? "确认后才会复用或上传证书，并按证书 ID 更新加速域名。"
+                    ? "确认后才会复用或上传证书，并按证书 ID 更新所选域名。"
                     : "Only after confirmation will CertFlow reuse or upload the certificate and apply its ID."}
                 </small>
               </div>
@@ -335,8 +457,8 @@ export function EdgeWorkspace({ accounts, unavailable }: { accounts: Choice[]; u
           title={
             preview
               ? zh
-                ? "确认边缘部署"
-                : "Confirm edge deployment"
+                ? "确认部署变更"
+                : "Confirm deployment"
               : zh
                 ? "停止部署计划"
                 : "Stop deployment plan"
@@ -349,7 +471,7 @@ export function EdgeWorkspace({ accounts, unavailable }: { accounts: Choice[]; u
               <ModalCancelButton onPress={close} />
               <Button
                 variant={preview ? "primary" : "danger"}
-                isDisabled={pending}
+                isDisabled={pending || (firstInstall && !acknowledged)}
                 onPress={() => void act(preview ? "confirm" : "cancel", dialog)}
               >
                 {preview ? (zh ? "确认部署" : "Deploy") : zh ? "确认停止" : "Confirm stop"}
@@ -364,10 +486,23 @@ export function EdgeWorkspace({ accounts, unavailable }: { accounts: Choice[]; u
             <p>
               {zh ? "云账号" : "Cloud account"} · {dialog.account}
             </p>
+            {dialog.bucket && (
+              <p>
+                Bucket · {dialog.bucket} · {dialog.region}
+              </p>
+            )}
             {preview ? (
               <>
                 <p>
-                  {zh ? "原证书" : "Current certificate"} · {dialog.baseline.kind} #{dialog.baseline.id}{" "}
+                  {firstInstall
+                    ? zh
+                      ? "尚未配置证书，本次为首次部署"
+                      : "First installation · no certificate configured"
+                    : (zh ? "原证书" : "Current certificate") +
+                      " · " +
+                      dialog.baseline.kind +
+                      " #" +
+                      dialog.baseline.id}
                   {dialog.baseline.expiry &&
                     Number.isFinite(Date.parse(dialog.baseline.expiry)) &&
                     " · " + formatDate(dialog.baseline.expiry, locale)}
@@ -388,6 +523,20 @@ export function EdgeWorkspace({ accounts, unavailable }: { accounts: Choice[]; u
                         : "This will update the HTTPS certificate once."}
                   </Alert.Content>
                 </Alert>
+                {firstInstall && (
+                  <Checkbox isSelected={acknowledged} onChange={setAcknowledged} isDisabled={pending}>
+                    <Checkbox.Content>
+                      <Checkbox.Control>
+                        <Checkbox.Indicator />
+                      </Checkbox.Control>
+                      <span>
+                        {zh
+                          ? "我了解 OSS 首次配置需要强制写入，可能覆盖最后一次核对后他人同时配置的证书。"
+                          : "I understand OSS requires a forced first install and may overwrite a certificate added after the final check."}
+                      </span>
+                    </Checkbox.Content>
+                  </Checkbox>
+                )}
                 <small>
                   {zh ? "预览有效至" : "Preview expires"} {formatDateTime(dialog.expires, locale)}
                 </small>
@@ -479,13 +628,18 @@ function PlanRow({
                 : states[p.state]}
           </Chip>
         </div>
+        {p.bucket && (
+          <small>
+            Bucket · {p.bucket} · {p.region}
+          </small>
+        )}
         <p>
           {p.name} · {p.follow ? (zh ? "跟随续期" : "Follow renewals") : zh ? "单次部署" : "One time"}
         </p>
         <small>
-          {zh ? "原证书" : "Previous"} #{p.baseline.id} · {zh ? "目标" : "Target"}{" "}
-          {p.desired ? "#" + p.desired : "—"} · {zh ? "云端回读" : "Observed"}{" "}
-          {p.observed ? "#" + p.observed.id : "—"}
+          {zh ? "原证书" : "Previous"} {p.baseline.id ? "#" + p.baseline.id : zh ? "未配置" : "None"} ·{" "}
+          {zh ? "目标" : "Target"} {p.desired ? "#" + p.desired : "—"} · {zh ? "云端回读" : "Observed"}{" "}
+          {p.observed ? (p.observed.id ? "#" + p.observed.id : zh ? "未配置" : "None") : "—"}
         </small>
         <small>
           {formatDateTime(p.updated, locale)} · {zh ? "云账号" : "Account"} {p.account}

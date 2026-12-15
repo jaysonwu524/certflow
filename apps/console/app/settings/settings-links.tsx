@@ -26,8 +26,8 @@ export function SettingsLinks({ admin }: { admin: boolean }) {
         {
           href: "/workspace/edges",
           icon: Globe,
-          label: zh ? "边缘证书部署" : "Edge certificates",
-          hint: zh ? "管理阿里云 CDN 与 DCDN 的 HTTPS 证书" : "Manage Aliyun CDN and DCDN certificates",
+          label: zh ? "阿里云证书部署" : "Aliyun certificate deployment",
+          hint: zh ? "管理 CDN、DCDN 和 OSS 自定义域名证书" : "Manage CDN, DCDN and OSS custom domain certificates",
         },
         { href: "/dns-accounts", icon: Cable, label: t("nav.dns"), hint: t("section.dns") },
         { href: "/acme-accounts", icon: ShieldCheck, label: t("nav.acme"), hint: t("section.acme") },

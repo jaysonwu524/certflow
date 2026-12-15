@@ -1,4 +1,4 @@
-// Package edge binds existing mainland CAS assets to individual Aliyun acceleration domains.
+// Package edge binds existing mainland CAS assets to Aliyun acceleration and OSS domains.
 package edge
 
 import (
@@ -22,25 +22,61 @@ var products = map[string]product{
 var numericID = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
 var ErrBinding = errors.New("unsupported edge binding")
 
-type Client struct{ rpc *aliyunrpc.Client }
-
-func New(client *http.Client) *Client { return &Client{rpc: aliyunrpc.New(client)} }
-
-type Binding struct {
-	ID     string `json:"id"`
-	Kind   string `json:"kind"`
-	Status string `json:"status"`
-	Expiry string `json:"expiry"`
+type Target struct {
+	Product, Host, Region, Bucket, Account string
 }
 
-func (b Binding) Ready() bool             { return b.Status == "success" }
-func (b Binding) Same(other Binding) bool { return b.ID == other.ID && b.Kind == other.Kind }
+func (t Target) ValidLocation() bool {
+	if t.Product == "oss" {
+		return bucketName.MatchString(t.Bucket) && regionName.MatchString(t.Region)
+	}
+	_, ok := products[t.Product]
+	return ok && t.Region == "" && t.Bucket == ""
+}
 
-func (c *Client) Read(ctx context.Context, keys aliyunrpc.Credentials, service, host string) (Binding, error) {
-	p, ok := products[service]
-	if !ok {
+type Client struct {
+	rpc       *aliyunrpc.Client
+	transport http.RoundTripper
+}
+
+func New(client *http.Client) *Client {
+	c := &Client{rpc: aliyunrpc.New(client)}
+	if client != nil {
+		c.transport = client.Transport
+	}
+	return c
+}
+
+type Binding struct {
+	ID      string `json:"id"`
+	Kind    string `json:"kind"`
+	Status  string `json:"status"`
+	Expiry  string `json:"expiry"`
+	BoundAt string `json:"boundAt,omitempty"`
+}
+
+func (b Binding) Ready() bool { return b.Status == "success" }
+func (b Binding) Same(other Binding) bool {
+	return b.ID == other.ID && b.Kind == other.Kind && b.BoundAt == other.BoundAt
+}
+
+func (c *Client) Read(ctx context.Context, keys aliyunrpc.Credentials, t Target) (Binding, error) {
+	if !t.ValidLocation() || t.Host == "" {
 		return Binding{}, ErrBinding
 	}
+	if t.Product == "oss" {
+		domains, err := c.Domains(ctx, keys, t)
+		if err != nil {
+			return Binding{}, err
+		}
+		binding, ok := domains[t.Host]
+		if !ok {
+			return Binding{}, ErrBinding
+		}
+		return binding, nil
+	}
+	service, host := t.Product, t.Host
+	p := products[service]
 	var response struct {
 		CertInfos struct {
 			CertInfo []struct {
@@ -67,11 +103,15 @@ func (c *Client) Read(ctx context.Context, keys aliyunrpc.Credentials, service, 
 	return Binding{ID: item.CertID.String(), Kind: item.CertType, Status: item.Status, Expiry: item.CertExpireTime}, nil
 }
 
-func (c *Client) Set(ctx context.Context, keys aliyunrpc.Credentials, service, host, asset string) (string, error) {
-	p, ok := products[service]
-	if !ok || !numericID.MatchString(asset) {
+func (c *Client) Set(ctx context.Context, keys aliyunrpc.Credentials, t Target, previous Binding, asset string) (string, error) {
+	if !t.ValidLocation() || t.Host == "" || !numericID.MatchString(asset) {
 		return "", ErrBinding
 	}
+	if t.Product == "oss" {
+		return c.putCname(ctx, keys, t, previous, asset)
+	}
+	service, host := t.Product, t.Host
+	p := products[service]
 	var result struct {
 		RequestID string `json:"RequestId"`
 	}

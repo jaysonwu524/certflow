@@ -446,7 +446,7 @@ function Detail({ cert: c, now }: { cert: WorkspaceCertificate; now: number }) {
         </Link>
         {c.notAfter && (
           <Link href={"/workspace/edges?certificate=" + c.id}>
-            {zh ? "CDN 边缘部署" : "CDN deployment"}
+            {zh ? "CDN / OSS 部署" : "CDN / OSS deployment"}
           </Link>
         )}
         {c.notAfter && <LifecycleButton cert={c} action="rollback" />}

@@ -43,7 +43,8 @@ func TestProducts(t *testing.T) {
 			})
 			client := New(&http.Client{Transport: tr})
 			keys := aliyunrpc.Credentials{AccessKeyID: "test", AccessKeySecret: "test"}
-			read := func() (Binding, error) { return client.Read(context.Background(), keys, tc.product, "cdn.example.org") }
+			target := Target{Product: tc.product, Host: "cdn.example.org"}
+			read := func() (Binding, error) { return client.Read(context.Background(), keys, target) }
 			body = fmt.Sprintf(`{"CertInfos":{"CertInfo":[{"DomainName":"cdn.example.org","%s":"on","CertId":800,"CertType":"cas","Status":"success"}]}}`, tc.field)
 			got, err := read()
 			if err != nil || got.ID != "800" || !got.Ready() {
@@ -57,7 +58,7 @@ func TestProducts(t *testing.T) {
 				}
 			}
 			body = `{"RequestId":"test"}`
-			if ref, err := client.Set(t.Context(), keys, tc.product, "cdn.example.org", "900"); err != nil || ref != "test" {
+			if ref, err := client.Set(t.Context(), keys, target, got, "900"); err != nil || ref != "test" {
 				t.Fatal("update failed")
 			}
 		})

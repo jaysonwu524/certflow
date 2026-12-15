@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -31,8 +32,9 @@ func (s *Server) listEdges(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) edgeAction(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Action, ID, Certificate, Credential, Product, Host string
-		Follow                                             bool
+		Action, ID, Certificate, Credential, Product, Host, Region, Bucket string
+		AcknowledgeFirstInstall                                            bool
+		Follow                                                             bool
 	}
 	if !decodeBody(w, r, &in) {
 		return
@@ -41,13 +43,25 @@ func (s *Server) edgeAction(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	var plan store.EdgePlan
 	var err error
-	if in.Action == "preview" {
+	if in.Action == "preview" || in.Action == "domains" {
 		host := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(in.Host)), ".")
-		if !looksLikeUUID(in.Certificate) || !looksLikeUUID(in.Credential) || !validSiteHostname(host) || (in.Product != "cdn" && in.Product != "dcdn") {
-			writeError(w, 422, "edge_input", "Choose an issued certificate, an Aliyun account and a concrete acceleration domain.")
+		plan = store.EdgePlan{
+			Owner: actor(r).ID, Certificate: in.Certificate, Credential: in.Credential,
+			Product: in.Product, Host: host, Follow: in.Follow,
+			Region: strings.TrimSpace(in.Region), Bucket: strings.TrimSpace(in.Bucket),
+		}
+		if !looksLikeUUID(in.Credential) || !plan.Target().ValidLocation() || (in.Action == "domains" && plan.Product != "oss") {
+			writeError(w, 422, "edge_location", "Check the Aliyun credential, product, region and bucket name.")
 			return
 		}
-		plan = store.EdgePlan{Owner: actor(r).ID, Certificate: in.Certificate, Credential: in.Credential, Product: in.Product, Host: host, Follow: in.Follow}
+		if in.Action == "domains" {
+			s.ossDomains(ctx, w, plan)
+			return
+		}
+		if !looksLikeUUID(in.Certificate) || !validSiteHostname(host) {
+			writeError(w, 422, "edge_input", "Choose an issued certificate and a concrete domain.")
+			return
+		}
 		err = s.edgePreview(ctx, &plan)
 		if err == nil {
 			plan, err = s.store.PreviewEdge(ctx, plan)
@@ -59,6 +73,10 @@ func (s *Server) edgeAction(w http.ResponseWriter, r *http.Request) {
 			case "confirm":
 				if plan.State != "preview" && plan.State != "cancelled" {
 					writeJSON(w, 200, plan)
+					return
+				}
+				if plan.Product == "oss" && plan.Baseline.Kind == "none" && !in.AcknowledgeFirstInstall {
+					writeError(w, 422, "oss_first_install", "Confirm the overwrite risk for the first OSS certificate.")
 					return
 				}
 				if plan.State == "cancelled" {
@@ -83,15 +101,43 @@ func (s *Server) edgeAction(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil:
 		writeJSON(w, 200, plan)
+	case errors.Is(err, edge.ErrBinding) && plan.Product == "oss":
+		writeOSSReadError(w)
 	case errors.Is(err, edge.ErrBinding):
 		writeError(w, 422, "edge_read", "Check read permissions, the active HTTPS certificate and the CAS region.")
 	case errors.Is(err, store.ErrSiteUnavailable):
-		writeError(w, 422, "edge_coverage", "The current certificate must cover the acceleration domain.")
+		writeError(w, 422, "edge_coverage", "The current certificate must cover the domain.")
 	case errors.Is(err, store.ErrConfigurationUnavailable):
 		writeError(w, 422, "edge_account", "Check the cloud credential and STS access.")
 	default:
 		writeError(w, 409, "edge_conflict", "The plan is busy, expired, changed or reserved. Refresh and review the binding.")
 	}
+}
+
+func writeOSSReadError(w http.ResponseWriter) {
+	writeError(w, 422, "oss_read", "Check ListCname and GetBucketInfo access, bucket owner, region and active custom domain. Only an unconfigured domain or an enabled Hangzhou CAS certificate is supported.")
+}
+
+func (s *Server) ossDomains(ctx context.Context, w http.ResponseWriter, p store.EdgePlan) {
+	keys, _, account, err := s.cloudRead(ctx, p.Owner, p.Credential)
+	if err != nil {
+		writeError(w, 422, "edge_account", "Check the cloud credential and STS access.")
+		return
+	}
+	p.Account = account
+	domains, err := edge.New(nil).Domains(ctx, keys, p.Target())
+	if err != nil {
+		writeOSSReadError(w)
+		return
+	}
+	names := make([]string, 0, len(domains))
+	for name := range domains {
+		if validSiteHostname(name) {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	writeJSON(w, 200, map[string]any{"domains": names})
 }
 
 func (s *Server) edgePreview(ctx context.Context, p *store.EdgePlan) error {
@@ -108,7 +154,7 @@ func (s *Server) edgePreview(ctx context.Context, p *store.EdgePlan) error {
 		return err
 	}
 	p.Version = material.Version
-	live, err := edge.New(nil).Read(ctx, keys, p.Product, p.Host)
+	live, err := edge.New(nil).Read(ctx, keys, p.Target())
 	if err != nil || !live.Ready() {
 		return edge.ErrBinding
 	}
@@ -188,7 +234,7 @@ func (s *Server) processEdge(ctx context.Context, p *store.EdgePlan, sample edge
 	}
 	client := edge.New(nil)
 	read := func() (edge.Binding, error) {
-		live, err := client.Read(ctx, keys, p.Product, p.Host)
+		live, err := client.Read(ctx, keys, p.Target())
 		if err == nil {
 			p.Observed = &live
 		}
@@ -221,7 +267,7 @@ func (s *Server) processEdge(ctx context.Context, p *store.EdgePlan, sample edge
 		}
 		p.State, p.Desired = "checking", asset
 		if live.Kind != "cas" || live.ID != asset {
-			p.Request, err = client.Set(ctx, keys, p.Product, p.Host, asset)
+			p.Request, err = client.Set(ctx, keys, p.Target(), live, asset)
 			if err != nil {
 				p.Reason = "uncertain"
 			}
