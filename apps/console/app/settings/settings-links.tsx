@@ -1,7 +1,7 @@
 "use client";
 import { Card } from "@heroui/react";
 import Link from "@/components/ui/app-link";
-import { ChevronRight, Cloud, ShieldCheck, Cable, Mail, History, Workflow, UserCircle, MessagesSquare } from "lucide-react";
+import { ChevronRight, Cloud, ShieldCheck, Cable, Mail, History, Workflow, UserCircle, MessagesSquare, Globe } from "lucide-react";
 import { useLocale } from "@/components/providers/locale-provider";
 
 export function SettingsLinks({ admin }: { admin: boolean }) {
@@ -22,6 +22,12 @@ export function SettingsLinks({ admin }: { admin: boolean }) {
           icon: Cloud,
           label: t("nav.credentials"),
           hint: t("section.credentials"),
+        },
+        {
+          href: "/workspace/edges",
+          icon: Globe,
+          label: zh ? "边缘证书部署" : "Edge certificates",
+          hint: zh ? "管理阿里云 CDN 与 DCDN 的 HTTPS 证书" : "Manage Aliyun CDN and DCDN certificates",
         },
         { href: "/dns-accounts", icon: Cable, label: t("nav.dns"), hint: t("section.dns") },
         { href: "/acme-accounts", icon: ShieldCheck, label: t("nav.acme"), hint: t("section.acme") },

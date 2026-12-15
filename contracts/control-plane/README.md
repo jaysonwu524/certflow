@@ -46,3 +46,16 @@ GET /api/v1/profile/bots returns the caller's saved channels in `data`, includin
 PUT /api/v1/profile/bots takes `provider`, `revision` (zero on creation), `enabled` and `renewals`. Supply `url` on creation or to replace the entire destination, including the optional `secret` for Feishu and DingTalk. Omit both to keep the current destination. A stale revision returns 409. Save does not send a test. New channels default to off. Enabled channels receive expiry, incidents, recovery and takeover review. Successful renewals are opt-in.
 
 POST /api/v1/profile/bots takes `provider` and the saved `revision`. It queues one test even when automatic delivery is off. A 202 response acknowledges queueing only. An outstanding test, a test within 30 seconds or a stale revision returns 409. Check the history for provider acceptance. Tests never create certificate tasks, inbox events or email. Automatic delivery pauses after a permanent refusal or five failed attempts. A successful test clears the pause. Replacing the destination invalidates queued work. A request already in flight can still reach the old destination.
+
+### Aliyun CDN and DCDN
+
+GET /api/v1/edges returns the caller's issued certificate choices and confirmed plans, including the previous certificate, requested CAS ID, observed binding, cloud progress and separate public HTTPS sample. Administrators also get only their own resources. GET never contacts a provider.
+
+POST /api/v1/edges accepts one action.
+
+- `preview` takes `certificate`, `credential`, `product` (cdn or dcdn), a concrete `host` and optional `follow`. Reads the active HTTPS binding and returns a ten-minute plan. No upload or deployment occurs. Only mainland CAS in cn-hangzhou is supported.
+- `confirm` takes the preview `id`. Revalidates the account, credential revision, leaf, coverage and current binding. The same account, product and hostname can have only one live plan. Repeating confirmation returns the existing plan. With follow enabled, a newer issued version can replace the last confirmed binding. Rollbacks and external changes require review.
+- `check` takes an active plan `id` and requests readback and a new public TLS sample. Checking never resubmits the certificate. Provider acceptance and public matching are separate.
+- `cancel` takes a plan `id`. Stops future work and releases the reservation without restoring or deleting a cloud certificate. A busy worker returns 409. Stop a plan in review before previewing a replacement.
+
+The worker persists the desired CAS ID before issuing the product-specific update. After a lost response it only reads back the binding. Unresolved updates require review. The cloud operation is unconditional, so a change between the last read and write may still race.

@@ -170,6 +170,8 @@ func (s *Server) Router() http.Handler {
 		api.Delete("/automations/{automationID}", s.deleteAutomation)
 		api.Post("/automations/{automationID}/run", s.runAutomation)
 		api.Get("/workspace", s.workspace)
+		api.Get("/edges", s.listEdges)
+		api.Post("/edges", s.edgeAction)
 		api.Get("/takeovers", s.takeoverPlans)
 		api.Post("/takeovers", s.takeover)
 		api.Post("/certificates/{certificateID}/checks", s.requestSiteCheck)

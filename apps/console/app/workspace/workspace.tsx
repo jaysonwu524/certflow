@@ -444,6 +444,11 @@ function Detail({ cert: c, now }: { cert: WorkspaceCertificate; now: number }) {
         <Link href={"/workspace/activity?certificateId=" + c.id}>
           {zh ? "证书活动" : "Certificate activity"}
         </Link>
+        {c.notAfter && (
+          <Link href={"/workspace/edges?certificate=" + c.id}>
+            {zh ? "CDN 边缘部署" : "CDN deployment"}
+          </Link>
+        )}
         {c.notAfter && <LifecycleButton cert={c} action="rollback" />}
         <Link href={legacy + "&section=versions"}>{zh ? "版本与回滚" : "Versions and rollback"}</Link>
         <Link href="/automations">{zh ? "高级策略" : "Advanced policies"}</Link>

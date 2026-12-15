@@ -210,3 +210,9 @@ func inspect(ctx context.Context, addresses []netip.Addr, mode string, probe fun
 	}
 	return layer
 }
+
+// EdgeSample uses the same fixed HTTPS port, public-address policy, SNI
+// and bounded DNS sample as the public layer of a site check.
+func EdgeSample(ctx context.Context, host, fingerprint string) store.Layer {
+	return measure(ctx, host, host, fingerprint, "direct")
+}

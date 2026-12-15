@@ -33,7 +33,7 @@ export function checkLabel(status: string, zh: boolean) {
   return labels[status]?.[zh ? 0 : 1] ?? (zh ? "未验证" : "Unverified");
 }
 
-function Layer({ label, layer }: { label: string; layer: CheckLayer }) {
+export function Layer({ label, layer }: { label: string; layer: CheckLayer }) {
   const { locale } = useLocale();
   const zh = locale === "zh-CN";
   const summary = (
