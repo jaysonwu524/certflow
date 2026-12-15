@@ -22,13 +22,12 @@ export async function proxyAPI(request: Request, path: string, init: RequestInit
 }
 
 function requestLocale(request: Request) {
-  const requested = request.headers.get("X-CertFlow-Locale") ?? request.headers.get("Accept-Language") ?? "";
-  if (requested.toLowerCase().startsWith("zh")) return "zh-CN";
+  const requested = request.headers.get("X-CertFlow-Locale");
   const localeCookie = request.headers
     .get("cookie")
     ?.split(";")
     .map((item) => item.trim())
     .find((item) => item.startsWith("certflow_locale="))
     ?.split("=", 2)[1];
-  return localeCookie === "en" ? "en" : "zh-CN";
+  return (requested ?? localeCookie)?.toLowerCase().startsWith("en") ? "en" : "zh-CN";
 }

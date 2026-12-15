@@ -1,5 +1,6 @@
 "use client";
 
+import { I18nProvider } from "@react-aria/i18n";
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 
@@ -15,7 +16,12 @@ export const messages = {
   "nav.certificates": { "zh-CN": "证书", en: "Certificates" },
   "nav.automations": { "zh-CN": "自动化", en: "Automations" },
   "nav.executions": { "zh-CN": "执行记录", en: "Execution History" },
-  "nav.settings": { "zh-CN": "系统设置", en: "System Settings" },
+  "nav.settings": { "zh-CN": "设置", en: "Settings" },
+  "nav.sites": { "zh-CN": "网站", en: "Sites" },
+  "section.sites": {
+    "zh-CN": "连接阿里云 ALB 监听器，管理网站证书同步",
+    en: "Connect Aliyun ALB listeners for certificate updates",
+  },
   "account.profile": { "zh-CN": "个人中心", en: "Profile" },
   "account.logout": { "zh-CN": "退出登录", en: "Sign out" },
   "account.admin": { "zh-CN": "管理员", en: "Administrator" },
@@ -217,8 +223,8 @@ export const messages = {
     en: "Track issuance, deployment, and notification runs",
   },
   "section.settings": {
-    "zh-CN": "配置系统邮件服务与管理选项",
-    en: "Configure system email and administration options",
+    "zh-CN": "管理签发账户、云服务和通知",
+    en: "Manage integrations and notifications",
   },
   "section.profile": {
     "zh-CN": "查看账户信息并维护登录安全",
@@ -296,6 +302,41 @@ export const messages = {
     "zh-CN": "阿里云证书名称已存在，系统会按证书版本生成新的资源名称",
     en: "The Alibaba Cloud certificate name already exists. A version-specific resource name will be used.",
   },
+  "error.cloudCredentialVerificationFailed": {
+    "zh-CN": "云凭证验证失败，请检查凭证和所需权限",
+    en: "Cloud credential verification failed. Check the credential and required permissions.",
+  },
+  "error.acmeAccountVerificationFailed": {
+    "zh-CN": "ACME 账户验证失败，请检查账户配置",
+    en: "ACME account verification failed. Check the account configuration.",
+  },
+  "error.dnsAccountVerificationFailed": {
+    "zh-CN": "DNS 账户验证失败，请检查云凭证和 Zone 权限",
+    en: "DNS account verification failed. Check cloud credentials and zone permissions.",
+  },
+  "error.deploymentFailed": { "zh-CN": "证书部署失败", en: "Certificate deployment failed" },
+  "error.executionFailed": { "zh-CN": "自动化执行失败", en: "Automation execution failed" },
+  "error.handlerPanic": {
+    "zh-CN": "服务处理异常，请重试",
+    en: "The service encountered an unexpected error. Try again.",
+  },
+  "error.credentialsMissing": {
+    "zh-CN": "缺少所需的凭证信息",
+    en: "Required credential information is missing",
+  },
+  "error.permissionDenied": {
+    "zh-CN": "当前凭证没有执行该操作的权限",
+    en: "The current credential is not authorized for this operation",
+  },
+  "error.timeout": { "zh-CN": "请求超时，请稍后重试", en: "The request timed out. Try again later." },
+  "error.networkError": {
+    "zh-CN": "网络连接失败，请检查网络后重试",
+    en: "Network connection failed. Check your connection and try again.",
+  },
+  "error.certificateUnavailable": {
+    "zh-CN": "证书尚未签发，暂不能执行该任务",
+    en: "The certificate has not been issued and cannot be used by this task yet.",
+  },
   "execution.issue": { "zh-CN": "签发证书", en: "Issue certificate" },
   "execution.renew": { "zh-CN": "续期证书", en: "Renew certificate" },
   "execution.upload": { "zh-CN": "上传 SSL 证书管理", en: "Upload to Certificate Management" },
@@ -337,8 +378,113 @@ export const messages = {
   "execution.kind": { "zh-CN": "任务类型", en: "Task type" },
   "execution.error": { "zh-CN": "错误信息", en: "Error" },
   "dashboard.system": { "zh-CN": "系统总览", en: "System overview" },
+  "dashboard.observability": { "zh-CN": "运行观测", en: "Runtime observability" },
   "dashboard.mine": { "zh-CN": "我的工作台", en: "My workspace" },
   "dashboard.viewLabel": { "zh-CN": "概览视图", en: "Overview view" },
+  "overview.title": { "zh-CN": "概览", en: "Overview" },
+  "overview.globalDescription": {
+    "zh-CN": "优先处理会影响证书安全、交付与自动化的事项。",
+    en: "Prioritize work that affects certificate security, delivery, and automation.",
+  },
+  "overview.personalDescription": {
+    "zh-CN": "集中查看你的证书风险、执行状态与下一步工作。",
+    en: "Review your certificate risks, execution status, and next actions in one place.",
+  },
+  "overview.scopeLabel": { "zh-CN": "资源范围", en: "Resource scope" },
+  "overview.scopeAll": { "zh-CN": "全部资源", en: "All resources" },
+  "overview.scopeMine": { "zh-CN": "我的资源", en: "My resources" },
+  "overview.runtime": { "zh-CN": "运行状态", en: "Runtime status" },
+  "overview.createCertificate": { "zh-CN": "新建证书", en: "New certificate" },
+  "overview.firstCertificateTitle": { "zh-CN": "从首张证书开始", en: "Start with your first certificate" },
+  "overview.firstCertificateDescription": {
+    "zh-CN": "连接 ACME 与 DNS 账户后，即可创建、签发并持续管理证书。",
+    en: "Connect ACME and DNS accounts, then create, issue, and manage certificates continuously.",
+  },
+  "overview.metricsLabel": { "zh-CN": "工作概况", en: "Operations summary" },
+  "overview.attention": { "zh-CN": "需要处理", en: "Needs attention" },
+  "overview.attentionNote": { "zh-CN": "按影响与紧急度排序", en: "Ordered by impact and urgency" },
+  "overview.running": { "zh-CN": "正在执行", en: "In progress" },
+  "overview.runningNote": { "zh-CN": "签发、续期与部署任务", en: "Issuance, renewal, and deployment jobs" },
+  "overview.expiringSevenDays": { "zh-CN": "7 天内到期", en: "Expiring in 7 days" },
+  "overview.expiringNote": { "zh-CN": "需确认续期与部署覆盖", en: "Confirm renewal and deployment coverage" },
+  "overview.managed": { "zh-CN": "受管证书", en: "Managed certificates" },
+  "overview.managedNote": { "zh-CN": "当前可用的证书版本", en: "Currently usable certificate versions" },
+  "overview.priorityTitle": { "zh-CN": "优先处理", en: "Priority actions" },
+  "overview.priorityDescription": {
+    "zh-CN": "按风险等级展示最需要处理的事项。",
+    en: "The highest-risk work, ordered for action.",
+  },
+  "overview.actionCount": { "zh-CN": "{count} 项待处理", en: "{count} to address" },
+  "overview.needsAction": { "zh-CN": "需处理", en: "Action needed" },
+  "overview.allClearTitle": { "zh-CN": "当前没有紧急事项", en: "No urgent work" },
+  "overview.allClearDescription": {
+    "zh-CN": "证书、自动化与最近执行均未发现需立即处理的风险。",
+    en: "No immediate certificate, automation, or execution risks were found.",
+  },
+  "overview.certificateFailure": {
+    "zh-CN": "证书状态异常，需要检查签发或续期流程。",
+    en: "The certificate needs an issuance or renewal review.",
+  },
+  "overview.executionFailure": {
+    "zh-CN": "最近执行失败，需要定位原因并重试。",
+    en: "The latest execution failed and needs review or retry.",
+  },
+  "overview.automationFailure": {
+    "zh-CN": "自动化最近一次执行失败。",
+    en: "The latest automation run failed.",
+  },
+  "overview.invalidResources": { "zh-CN": "{count} 个基础资源异常", en: "{count} resource issues" },
+  "overview.invalidResourcesDescription": {
+    "zh-CN": "检查云凭证、DNS 或 ACME 账户的验证状态。",
+    en: "Check cloud credential, DNS, or ACME account verification.",
+  },
+  "overview.liveTitle": { "zh-CN": "实时执行", en: "Live executions" },
+  "overview.liveDescription": {
+    "zh-CN": "正在排队、执行或等待确认的任务。",
+    en: "Jobs that are queued, running, or waiting for confirmation.",
+  },
+  "overview.viewExecutions": { "zh-CN": "查看执行记录", en: "View executions" },
+  "overview.noLiveTitle": { "zh-CN": "当前没有执行中的任务", en: "No jobs are running" },
+  "overview.noLiveDescription": {
+    "zh-CN": "新的签发、续期或部署任务会实时显示在这里。",
+    en: "New issuance, renewal, and deployment jobs will appear here.",
+  },
+  "overview.expiryTitle": { "zh-CN": "即将到期", en: "Upcoming expiry" },
+  "overview.expiryDescription": {
+    "zh-CN": "未来 30 天内需要确认续期安排的证书。",
+    en: "Certificates that need renewal planning within 30 days.",
+  },
+  "overview.viewCertificates": { "zh-CN": "查看证书", en: "View certificates" },
+  "overview.noExpiryTitle": { "zh-CN": "未来 30 天没有到期风险", en: "No expiry risk in 30 days" },
+  "overview.noExpiryDescription": {
+    "zh-CN": "当前已签发证书的有效期处于安全范围。",
+    en: "Issued certificates are currently within a safe validity window.",
+  },
+  "overview.expiresIn": { "zh-CN": "{days} 天后到期", en: "Expires in {days} days" },
+  "overview.expired": { "zh-CN": "已到期", en: "Expired" },
+  "overview.automationTitle": { "zh-CN": "自动化关注项", en: "Automation attention" },
+  "overview.automationDescription": {
+    "zh-CN": "仅显示最近执行失败的启用任务。",
+    en: "Enabled automations whose latest run failed.",
+  },
+  "overview.viewAutomations": { "zh-CN": "查看自动化", en: "View automations" },
+  "overview.noAutomationTitle": { "zh-CN": "自动化运行正常", en: "Automations are healthy" },
+  "overview.noAutomationDescription": {
+    "zh-CN": "没有启用的自动化任务需要处理。",
+    en: "No enabled automations need attention.",
+  },
+  "overview.activityTitle": { "zh-CN": "最近动态", en: "Recent activity" },
+  "overview.activityDescription": {
+    "zh-CN": "最近发生的签发、续期、上传与部署记录。",
+    en: "Recent issuance, renewal, upload, and deployment activity.",
+  },
+  "overview.viewAll": { "zh-CN": "查看全部", en: "View all" },
+  "overview.noActivityTitle": { "zh-CN": "暂无执行记录", en: "No execution history yet" },
+  "overview.noActivityDescription": {
+    "zh-CN": "任务开始执行后，这里会保留可追溯的状态记录。",
+    en: "Once jobs run, their traceable status history will appear here.",
+  },
+  "overview.notStarted": { "zh-CN": "尚未开始", en: "Not started" },
   "dashboard.apiUnavailable": {
     "zh-CN": "无法连接 CertFlow API。启动 PostgreSQL 与后端后，数据会自动显示。",
     en: "Unable to connect to the CertFlow API. Start PostgreSQL and the control plane to load data.",
@@ -429,12 +575,62 @@ export const messages = {
   "dashboard.chart.healthy": { "zh-CN": "正常", en: "Healthy" },
   "dashboard.chart.paused": { "zh-CN": "已暂停", en: "Paused" },
   "dashboard.chart.attention": { "zh-CN": "需处理", en: "Needs attention" },
+  "observability.healthLabel": { "zh-CN": "实时运行状态", en: "Live runtime status" },
+  "observability.summaryLabel": { "zh-CN": "运行时关键指标", en: "Runtime key metrics" },
+  "observability.refresh": { "zh-CN": "刷新运行状态", en: "Refresh runtime status" },
+  "observability.databaseHealthy": {
+    "zh-CN": "数据库正常 · {latency} ms",
+    en: "Database healthy · {latency} ms",
+  },
+  "observability.databaseUnavailable": { "zh-CN": "数据库不可用", en: "Database unavailable" },
+  "observability.schedulerStatus": { "zh-CN": "调度扫描：{status}", en: "Scheduler scan: {status}" },
+  "observability.queueStatus": { "zh-CN": "队列：{count} 个等待", en: "Queue: {count} waiting" },
+  "observability.uptime": { "zh-CN": "服务运行时长", en: "Service uptime" },
+  "observability.uptimeValue": {
+    "zh-CN": "{days} 天 {hours} 时 {minutes} 分",
+    en: "{days}d {hours}h {minutes}m",
+  },
+  "observability.startedAt": { "zh-CN": "启动于 {value}", en: "Started {value}" },
+  "observability.queueDepth": { "zh-CN": "任务队列深度", en: "Job queue depth" },
+  "observability.workersRunning": {
+    "zh-CN": "{count} 个 worker 正在处理",
+    en: "{count} worker jobs in progress",
+  },
+  "observability.expiringSevenDays": { "zh-CN": "7 天内到期", en: "Expiring in 7 days" },
+  "observability.expiringThirtyDays": { "zh-CN": "30 天内共 {count} 张", en: "{count} total in 30 days" },
+  "observability.scheduler": { "zh-CN": "最近调度入队", en: "Latest scheduler enqueue" },
+  "observability.lastScan": { "zh-CN": "最近扫描 {value}", en: "Last scan {value}" },
+  "observability.notScanned": { "zh-CN": "尚未扫描", en: "Not scanned yet" },
+  "observability.workerActivity": { "zh-CN": "Worker 实时活动", en: "Live worker activity" },
+  "observability.workerActivityDescription": {
+    "zh-CN": "当前进程正在处理的任务类型",
+    en: "Job types currently handled by this process",
+  },
+  "observability.openExecutions": { "zh-CN": "查看执行记录", en: "View executions" },
+  "observability.noWorkers": { "zh-CN": "当前没有正在执行的任务。", en: "No jobs are running right now." },
+  "observability.attention": { "zh-CN": "需要关注", en: "Needs attention" },
+  "observability.attentionDescription": {
+    "zh-CN": "优先检查积压与证书到期风险",
+    en: "Prioritize backlog and certificate expiry risks",
+  },
+  "observability.schedulerQueued": { "zh-CN": "本次调度入队", en: "Jobs queued this scan" },
+  "observability.updatedAt": { "zh-CN": "更新于 {value}", en: "Updated {value}" },
   "admin.riskBanner": {
     "zh-CN": "系统存在需要处理的风险：{expiring} 张证书即将到期，近 24 小时 {failed} 次执行失败。",
     en: "The system needs attention: {expiring} certificates expire soon and {failed} executions failed in the last 24 hours.",
   },
   "admin.viewFailedExecutions": { "zh-CN": "查看失败执行", en: "View failed executions" },
   "admin.systemHealth": { "zh-CN": "系统健康", en: "System health" },
+  "admin.riskStatus": { "zh-CN": "需要处理风险", en: "Needs attention" },
+  "admin.healthyStatus": { "zh-CN": "系统运行正常", en: "System healthy" },
+  "admin.riskStatusDescription": {
+    "zh-CN": "请优先查看失败执行与证书到期风险。",
+    en: "Review failed executions and certificate expiry risks first.",
+  },
+  "admin.healthyStatusDescription": {
+    "zh-CN": "当前没有发现需要立即处理的系统风险。",
+    en: "No immediate system risks detected.",
+  },
   "admin.databaseReady": { "zh-CN": "数据库就绪", en: "Database ready" },
   "admin.queueState": {
     "zh-CN": "队列：{queued} 排队 / {running} 执行中",
@@ -508,6 +704,7 @@ export const messages = {
   "admin.userManagement": { "zh-CN": "用户管理", en: "User management" },
   "admin.noUserResources": { "zh-CN": "暂无用户资源数据。", en: "No user resource data yet." },
   "admin.certificates": { "zh-CN": "证书", en: "Certificates" },
+  "admin.automationCount": { "zh-CN": "自动化任务", en: "Automations" },
   "admin.automations": { "zh-CN": "自动化", en: "Automations" },
   "admin.failedThirtyDays": { "zh-CN": "30 天失败", en: "30-day failures" },
   "admin.lastActive": { "zh-CN": "最近活跃", en: "Last active" },
@@ -529,6 +726,23 @@ export const messages = {
   "notification.unread": { "zh-CN": "{count} 条未读", en: "{count} unread" },
   "notification.allRead": { "zh-CN": "全部已读", en: "All caught up" },
   "notification.markAllRead": { "zh-CN": "全部标记已读", en: "Mark all read" },
+
+  "notification.search": {
+    "zh-CN": "搜索通知、资源或状态",
+    en: "Search notifications, resources, or status",
+  },
+
+  "notification.unreadOnly": { "zh-CN": "仅看未读", en: "Unread only" },
+
+  "notification.showAll": { "zh-CN": "查看全部", en: "Show all" },
+
+  "notification.loadMore": { "zh-CN": "加载更多", en: "Load more" },
+
+  "notification.loadingMore": { "zh-CN": "正在加载", en: "Loading" },
+
+  "notification.noResults": { "zh-CN": "没有匹配的通知", en: "No matching notifications" },
+
+  "notification.clearFilters": { "zh-CN": "清除筛选", en: "Clear filters" },
   "notification.loading": { "zh-CN": "正在加载站内信", en: "Loading notifications" },
   "notification.empty": { "zh-CN": "暂时没有新通知", en: "No notifications yet" },
   "notification.certificateUpdate": { "zh-CN": "证书状态已更新", en: "Certificate status updated" },
@@ -799,10 +1013,10 @@ export const messages = {
     en: "The account key is encrypted and is never returned by the details view or API.",
   },
   "acme.status.error": { "zh-CN": "错误", en: "Error" },
-  "certificate.create": { "zh-CN": "新建证书", en: "Create certificate" },
+  "certificate.create": { "zh-CN": "申请证书", en: "Request certificate" },
   "certificate.createDescription": {
-    "zh-CN": "创建后会自动排队签发；自动续期、SSL 上传和 ALB 更新在自动化中配置。",
-    en: "The certificate is queued for issuance after creation. Configure renewal, SSL upload, and ALB updates in Automations.",
+    "zh-CN": "选择域名和网站，签发后自动同步。",
+    en: "Choose domains and sites to sync after issuance.",
   },
   "certificate.stepIdentity": { "zh-CN": "证书身份", en: "Certificate identity" },
   "certificate.stepValidation": { "zh-CN": "签发验证", en: "Issuance validation" },
@@ -848,8 +1062,8 @@ export const messages = {
   },
   "certificate.renewBeforeDays": { "zh-CN": "提前续期天数", en: "Renew before (days)" },
   "certificate.renewalHint": {
-    "zh-CN": "证书本身不再单独配置自动续期。请在“自动化”中创建定期续期、SSL 上传或 ALB 更新任务。",
-    en: "Certificates do not configure automatic renewal directly. Create scheduled renewal, SSL upload, or ALB update tasks in Automations.",
+    "zh-CN": "在证书详情中管理自动续期和关联网站。",
+    en: "Manage renewal and linked sites in the certificate details.",
   },
   "certificate.domainDuplicate": { "zh-CN": "域名重复：{domain}", en: "Duplicate domain: {domain}" },
   "certificate.domainInvalid": { "zh-CN": "域名格式无效：{domain}", en: "Invalid domain format: {domain}" },
@@ -887,6 +1101,39 @@ export const messages = {
   "certificate.expiredDays": { "zh-CN": "已过期 {days} 天", en: "Expired {days} days ago" },
   "certificate.expiresToday": { "zh-CN": "今天到期", en: "Expires today" },
   "certificate.daysRemaining": { "zh-CN": "剩余 {days} 天", en: "{days} days remaining" },
+  "status.recovered": { "zh-CN": "已恢复", en: "Recovered" },
+  "notice.expiry": { "zh-CN": "{name} 将在 {days} 天内到期", en: "{name} expires within {days} days" },
+  "notice.expired": { "zh-CN": "{name} 已过期", en: "{name} has expired" },
+  "notice.renew": { "zh-CN": "{name} · 证书续签", en: "{name} · Renewal" },
+  "notice.deploy": { "zh-CN": "{name} · 网站同步", en: "{name} · Site sync" },
+  "site.invalid": {
+    "zh-CN": "证书已过期、已吊销或尚未生效，请检查证书版本。",
+    en: "The certificate is expired, revoked or not yet valid.",
+  },
+  "site.changed": {
+    "zh-CN": "网站绑定或证书版本已变更，请刷新后重试。",
+    en: "The site or certificate changed. Refresh and retry.",
+  },
+  "site.hostname": {
+    "zh-CN": "证书未覆盖验证域名，请检查网站域名和证书。",
+    en: "The certificate does not cover the site hostname.",
+  },
+  "site.conflict": {
+    "zh-CN": "监听器关联了多张证书，请先解除冲突绑定。",
+    en: "Unlink conflicting certificates from this listener.",
+  },
+  "site.mismatch": {
+    "zh-CN": "公网证书指纹仍不匹配，请检查代理和 DNS 指向。",
+    en: "Public fingerprint differs. Check DNS and any proxy.",
+  },
+  "site.unavailable": {
+    "zh-CN": "暂时无法验证公网 HTTPS，请检查域名和证书链。",
+    en: "HTTPS verification failed. Check the hostname and chain.",
+  },
+  "site.failed": {
+    "zh-CN": "网站更新失败，请检查监听器和云端权限。",
+    en: "Site update failed. Check the listener and permissions.",
+  },
 } as const;
 
 export type TranslationKey = keyof typeof messages;
@@ -923,7 +1170,11 @@ export function LocaleProvider({ children, initialLocale }: { children: ReactNod
     [locale, router],
   );
 
-  return <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>;
+  return (
+    <LocaleContext.Provider value={value}>
+      <I18nProvider locale={locale}>{children}</I18nProvider>
+    </LocaleContext.Provider>
+  );
 }
 
 export function useLocale() {

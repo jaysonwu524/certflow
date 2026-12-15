@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-15
+
+### Added
+- Certificate and site health overview, guided setup, bilingual controls and mobile layouts.
+- One-step renewal and site binding, ALB reconciliation, optional public HTTPS verification and rollback to a previous valid certificate.
+- Expiry reminders at 30, 15, 7, 3 and 1 day remaining and on expiry. Renewal and deployment incidents include recovery notifications.
+- Operational metrics, audit improvements and PostgreSQL integration tests for upgrades and certificate delivery.
+
+### Fixed
+- Fixed automatic renewal scheduling and added bounded retries for transient errors.
+- Reuse uploaded certificates across listeners and skip redundant listener updates.
+
+### Upgrade
+- Back up PostgreSQL and retain the encryption key before applying migrations 024–027. Review automatic site bindings before startup. Reconciliation may replace a manually changed ALB default certificate.
+- See the [database upgrade notes](docs/operations/database.md) and [certificate lifecycle guide](docs/product/certificate-lifecycle.md).
+
+## [1.0.0] - 2026-09-15
+
 ### Added
 - Initial release of CertFlow
 - ACME protocol support for certificate issuance (Let's Encrypt)
@@ -52,4 +70,6 @@ CertFlow follows [Semantic Versioning](https://semver.org/):
 
 ---
 
-[Unreleased]: https://github.com/yourusername/certflow/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/jaysonwu524/certflow/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/jaysonwu524/certflow/compare/v1.0.0...v1.1.0
+[1.0.0]: https://github.com/jaysonwu524/certflow/releases/tag/v1.0.0

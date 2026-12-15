@@ -20,6 +20,24 @@ type Notification struct {
 	ReadAt *time.Time `json:"readAt"`
 }
 
+// NotificationQuery is intentionally limited to non-sensitive, indexed or
+// bounded fields so the in-app inbox can page through a user's event history
+// without exposing global operational data.
+type NotificationQuery struct {
+	Page     int
+	PageSize int
+	Query    string
+	Unread   bool
+}
+
+type NotificationPage struct {
+	Data        []Notification `json:"data"`
+	Page        int            `json:"page"`
+	PageSize    int            `json:"pageSize"`
+	Total       int            `json:"total"`
+	UnreadCount int            `json:"unreadCount"`
+}
+
 type Dashboard struct {
 	ActiveCertificates int `json:"activeCertificates"`
 	ExpiringSoon       int `json:"expiringSoon"`
@@ -104,6 +122,8 @@ type AdminResourceOwner struct {
 }
 
 type CertificateSummary struct {
+	AutoRenew      bool       `json:"autoRenew"`
+	SiteCount      int        `json:"siteCount"`
 	ID             string     `json:"id"`
 	Name           string     `json:"name"`
 	Domains        []string   `json:"domains"`
@@ -114,6 +134,7 @@ type CertificateSummary struct {
 	Fingerprint    string     `json:"fingerprint"`
 	LastIssuedAt   *time.Time `json:"lastIssuedAt"`
 	LastError      string     `json:"lastError"`
+	LastErrorCode  string     `json:"lastErrorCode"`
 	CreatedAt      time.Time  `json:"createdAt"`
 }
 
@@ -147,14 +168,21 @@ type CertificateResourceReference struct {
 }
 
 type CertificateAutomationReference struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	ActionType string `json:"actionType"`
-	Enabled    bool   `json:"enabled"`
-	LastStatus string `json:"lastStatus"`
+	NextRunAt  time.Time `json:"nextRunAt"`
+	ID         string    `json:"id"`
+	Name       string    `json:"name"`
+	ActionType string    `json:"actionType"`
+	Enabled    bool      `json:"enabled"`
+	LastStatus string    `json:"lastStatus"`
 }
 
 type CertificateDeploymentReference struct {
+	ErrorCode      string     `json:"errorCode"`
+	Hostname       string     `json:"hostname"`
+	Status         string     `json:"status"`
+	Fingerprint    string     `json:"fingerprint"`
+	Verification   string     `json:"verification"`
+	VerifiedAt     *time.Time `json:"verifiedAt"`
 	ID             string     `json:"id"`
 	TargetID       string     `json:"targetId"`
 	TargetName     string     `json:"targetName"`
@@ -195,6 +223,8 @@ type ExecutionSummary struct {
 }
 
 type CreateCertificateInput struct {
+	AutoRenew           bool     `json:"autoRenew"`
+	DeploymentTargetIDs []string `json:"deploymentTargetIds"`
 	Name                string   `json:"name"`
 	AcmeAccountID       string   `json:"acmeAccountId"`
 	DefaultDNSAccountID string   `json:"defaultDnsAccountId"`
@@ -214,6 +244,7 @@ type CloudCredentialSummary struct {
 	Status         string     `json:"status"`
 	LastVerifiedAt *time.Time `json:"lastVerifiedAt"`
 	LastError      string     `json:"lastError"`
+	LastErrorCode  string     `json:"lastErrorCode"`
 	CreatedAt      time.Time  `json:"createdAt"`
 }
 
@@ -238,6 +269,7 @@ type ACMEAccountSummary struct {
 	Status              string     `json:"status"`
 	LastVerifiedAt      *time.Time `json:"lastVerifiedAt"`
 	LastError           string     `json:"lastError"`
+	LastErrorCode       string     `json:"lastErrorCode"`
 	CertificateCount    int        `json:"certificateCount"`
 	AutomationCount     int        `json:"automationCount"`
 	CreatedAt           time.Time  `json:"createdAt"`
@@ -261,6 +293,7 @@ type DNSAccountSummary struct {
 	Status                      string     `json:"status"`
 	LastVerifiedAt              *time.Time `json:"lastVerifiedAt"`
 	LastError                   string     `json:"lastError"`
+	LastErrorCode               string     `json:"lastErrorCode"`
 	VerifiedCredentialVersionID string     `json:"verifiedCredentialVersionId"`
 	CreatedAt                   time.Time  `json:"createdAt"`
 }
@@ -273,6 +306,19 @@ type CreateDNSAccountInput struct {
 }
 
 type DeploymentTargetSummary struct {
+	CertificateID   string     `json:"certificateId"`
+	CertificateName string     `json:"certificateName"`
+	AutoDeploy      bool       `json:"autoDeploy"`
+	NotAfter        *time.Time `json:"notAfter"`
+	InstalledUntil  *time.Time `json:"installedUntil"`
+	SyncStatus      string     `json:"syncStatus"`
+	Verification    string     `json:"verification"`
+	CheckedAt       *time.Time `json:"checkedAt"`
+	DeployedAt      *time.Time `json:"deployedAt"`
+	ErrorCode       string     `json:"errorCode"`
+
+	ListenerBound     bool      `json:"listenerBound"`
+	Hostname          string    `json:"hostname"`
 	ID                string    `json:"id"`
 	Name              string    `json:"name"`
 	CloudCredentialID string    `json:"cloudCredentialId"`
@@ -285,6 +331,7 @@ type DeploymentTargetSummary struct {
 }
 
 type CreateDeploymentTargetInput struct {
+	Hostname          string `json:"hostname"`
 	Name              string `json:"name"`
 	CloudCredentialID string `json:"cloudCredentialId"`
 	RegionID          string `json:"regionId"`
@@ -301,6 +348,7 @@ type CertificateDeploymentSummary struct {
 	Enabled        bool       `json:"enabled"`
 	LastDeployedAt *time.Time `json:"lastDeployedAt"`
 	LastError      string     `json:"lastError"`
+	LastErrorCode  string     `json:"lastErrorCode"`
 }
 
 type CreateCertificateDeploymentInput struct {
@@ -321,6 +369,7 @@ type AutomationTaskSummary struct {
 	LastRunAt         *time.Time `json:"lastRunAt"`
 	LastStatus        string     `json:"lastStatus"`
 	LastError         string     `json:"lastError"`
+	LastErrorCode     string     `json:"lastErrorCode"`
 	TargetCount       int        `json:"targetCount"`
 	CloudCredentialID string     `json:"cloudCredentialId"`
 	TargetIDs         []string   `json:"targetIds"`
@@ -340,6 +389,7 @@ type AutomationRunSummary struct {
 	StartedAt            *time.Time `json:"startedAt"`
 	FinishedAt           *time.Time `json:"finishedAt"`
 	LastError            string     `json:"lastError"`
+	LastErrorCode        string     `json:"lastErrorCode"`
 	CreatedAt            time.Time  `json:"createdAt"`
 }
 

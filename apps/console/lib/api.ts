@@ -59,7 +59,21 @@ export type AdminDashboard = {
   }>;
 };
 
+export type AdminObservability = {
+  startedAt: string;
+  uptimeSeconds: number;
+  databaseReady: boolean;
+  databaseLatencyMs: number;
+  queueDepth: number;
+  jobsInFlight: Array<{ kind: string; count: number }>;
+  certificatesExpiring7: number;
+  certificatesExpiring30: number;
+  lastSchedulerRun: { status: string; queued: number; finishedAt: string };
+};
+
 export type Certificate = {
+  autoRenew: boolean;
+  siteCount: number;
   id: string;
   name: string;
   domains: string[];
@@ -70,6 +84,7 @@ export type Certificate = {
   fingerprint: string;
   lastIssuedAt: string | null;
   lastError: string;
+  lastErrorCode: string;
   createdAt: string;
 };
 
@@ -92,6 +107,7 @@ export type CertificateResourceReference = {
 };
 
 export type CertificateAutomationReference = {
+  nextRunAt: string;
   id: string;
   name: string;
   actionType: "renew_certificate" | "upload_ssl" | "deploy_alb";
@@ -100,6 +116,12 @@ export type CertificateAutomationReference = {
 };
 
 export type CertificateDeploymentReference = {
+  errorCode: string;
+  hostname: string;
+  status: string;
+  fingerprint: string;
+  verification: string;
+  verifiedAt: string | null;
   id: string;
   targetId: string;
   targetName: string;
@@ -107,6 +129,7 @@ export type CertificateDeploymentReference = {
   autoDeploy: boolean;
   lastDeployedAt: string | null;
   lastError: string;
+  lastErrorCode: string;
 };
 
 export type CertificateRelations = {
@@ -139,6 +162,7 @@ export type CloudCredential = {
   status: string;
   lastVerifiedAt: string | null;
   lastError: string;
+  lastErrorCode: string;
   createdAt: string;
 };
 
@@ -152,6 +176,7 @@ export type ACMEAccount = {
   status: string;
   lastVerifiedAt: string | null;
   lastError: string;
+  lastErrorCode: string;
   certificateCount: number;
   automationCount: number;
   createdAt: string;
@@ -167,11 +192,25 @@ export type DNSAccount = {
   status: string;
   lastVerifiedAt: string | null;
   lastError: string;
+  lastErrorCode: string;
   verifiedCredentialVersionId: string;
   createdAt: string;
 };
 
 export type DeploymentTarget = {
+  certificateId: string;
+  certificateName: string;
+  autoDeploy: boolean;
+  syncStatus: string;
+  verification: string;
+  notAfter: string | null;
+  installedUntil: string | null;
+  deployedAt: string | null;
+  checkedAt: string | null;
+  errorCode: string;
+
+  listenerBound: boolean;
+  hostname: string;
   id: string;
   name: string;
   cloudCredentialId: string;
@@ -192,6 +231,7 @@ export type CertificateDeployment = {
   enabled: boolean;
   lastDeployedAt: string | null;
   lastError: string;
+  lastErrorCode: string;
 };
 
 export type AutomationTask = {
@@ -206,6 +246,7 @@ export type AutomationTask = {
   lastRunAt: string | null;
   lastStatus: string;
   lastError: string;
+  lastErrorCode: string;
   targetCount: number;
   cloudCredentialId: string;
   targetIds: string[];
@@ -225,6 +266,7 @@ export type AutomationRun = {
   startedAt: string | null;
   finishedAt: string | null;
   lastError: string;
+  lastErrorCode: string;
   createdAt: string;
 };
 
@@ -291,6 +333,20 @@ export function getAdminDashboard() {
   });
 }
 
+export function getAdminObservability() {
+  return apiGet<AdminObservability>("/admin/observability", {
+    startedAt: "",
+    uptimeSeconds: 0,
+    databaseReady: false,
+    databaseLatencyMs: 0,
+    queueDepth: 0,
+    jobsInFlight: [],
+    certificatesExpiring7: 0,
+    certificatesExpiring30: 0,
+    lastSchedulerRun: { status: "unknown", queued: 0, finishedAt: "" },
+  });
+}
+
 export async function getCertificates(scope?: "mine") {
   const response = await apiGet<{ data: Certificate[] }>(
     `/certificates${scope === "mine" ? "?scope=mine" : ""}`,
@@ -307,23 +363,26 @@ export async function getExecutions(scope?: "mine") {
   return { executions: response.data.data, unavailable: response.unavailable };
 }
 
-export async function getCloudCredentials() {
-  const response = await apiGet<{ data: CloudCredential[] }>("/cloud-credentials", { data: [] });
+export async function getCloudCredentials(scope?: "mine") {
+  const response = await apiGet<{ data: CloudCredential[] }>(scope ? "/cloud-credentials?scope=mine" : "/cloud-credentials", { data: [] });
   return { credentials: response.data.data, unavailable: response.unavailable };
 }
 
-export async function getACMEAccounts() {
-  const response = await apiGet<{ data: ACMEAccount[] }>("/acme-accounts", { data: [] });
+export async function getACMEAccounts(scope?: "mine") {
+  const response = await apiGet<{ data: ACMEAccount[] }>(scope ? "/acme-accounts?scope=mine" : "/acme-accounts", { data: [] });
   return { accounts: response.data.data, unavailable: response.unavailable };
 }
 
-export async function getDNSAccounts() {
-  const response = await apiGet<{ data: DNSAccount[] }>("/dns-accounts", { data: [] });
+export async function getDNSAccounts(scope?: "mine") {
+  const response = await apiGet<{ data: DNSAccount[] }>(scope ? "/dns-accounts?scope=mine" : "/dns-accounts", { data: [] });
   return { accounts: response.data.data, unavailable: response.unavailable };
 }
 
-export function getDeploymentTargets() {
-  return apiGet<{ data: DeploymentTarget[] }>("/deployment-targets", { data: [] });
+export function getDeploymentTargets(scope?: "mine") {
+  return apiGet<{ data: DeploymentTarget[] }>(
+    scope ? "/deployment-targets?scope=mine" : "/deployment-targets",
+    { data: [] },
+  );
 }
 
 export function getCertificateDeployments() {

@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net/url"
 	"strings"
 	"time"
 
@@ -57,6 +58,10 @@ func (p *Processor) Handle(ctx context.Context, claimed store.ClaimedJob, report
 		return nil
 	}); err != nil {
 		return err
+	}
+	// A previous attempt can commit its version before losing the job lease.
+	if claimed.Kind == "renew" && claimed.CertificateVersionID != "" && claimed.CertificateVersionID != configuration.CurrentVersionID {
+		return nil
 	}
 	if redundant, wildcard := redundantExactDomain(configuration.Domains); redundant != "" {
 		return job.Permanent("redundant_certificate_domain", fmt.Sprintf("domain %q is redundant because %q already covers it; edit the certificate and remove the exact domain", redundant, wildcard))
@@ -392,6 +397,10 @@ func classifyDNSError(err error) error {
 func classifyACMEError(err error) error {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return job.Retryable("acme_timeout", "ACME operation timed out", 0)
+	}
+	var transportError *url.Error
+	if errors.As(err, &transportError) {
+		return job.Retryable("acme_unavailable", "ACME provider is temporarily unavailable", 0)
 	}
 	var providerError *acme.Error
 	if errors.As(err, &providerError) {

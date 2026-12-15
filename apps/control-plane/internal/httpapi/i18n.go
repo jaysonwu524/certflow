@@ -111,6 +111,10 @@ func localizedErrorMessage(locale, code, fallback string) string {
 // failures. The category fallback above ensures every API error has a usable
 // Chinese rendering even when a new backend code is introduced.
 var chineseErrorMessages = map[string]string{
+	"rollback_unavailable":                      "上一版本已失效、域名不匹配或当前版本已变更，请刷新后检查证书。",
+	"site_unavailable":                          "网站不可用或监听器已绑定证书，请检查网站配置或先解除原绑定",
+	"manual_renewal":                            "手动 DNS 无法自动续期，请先配置自动 DNS",
+	"invalid_site_hostname":                     "请填写 HTTPS 443 监听器对应的具体域名，或留空跳过验证",
 	"authentication_required":                   "请先登录后再继续",
 	"admin_required":                            "此操作需要管理员权限",
 	"account_disabled":                          "该账户已被禁用",
@@ -121,6 +125,8 @@ var chineseErrorMessages = map[string]string{
 	"invalid_code":                              "验证码无效或已过期",
 	"registration_failed":                       "该邮箱已注册",
 	"verification_rate_limited":                 "请等待一分钟后再获取验证码",
+	"invalid_smtp_settings":                     "请检查 SMTP 主机、端口、发件邮箱、加密方式和身份验证设置",
+	"smtp_settings_save_failed":                 "邮件设置保存失败，请稍后重试",
 	"smtp_not_configured":                       "管理员尚未配置邮件服务",
 	"email_delivery_failed":                     "无法发送验证邮件",
 	"refresh_token_missing":                     "登录状态已过期，请重新登录",

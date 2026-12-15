@@ -7,6 +7,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
@@ -17,6 +18,7 @@ import (
 	"net/http"
 	"net/mail"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,6 +32,7 @@ import (
 	dnsaliyun "github.com/regenbio/certflow/apps/control-plane/internal/dns/aliyun"
 	"github.com/regenbio/certflow/apps/control-plane/internal/domain"
 	"github.com/regenbio/certflow/apps/control-plane/internal/id"
+	"github.com/regenbio/certflow/apps/control-plane/internal/observability"
 	"github.com/regenbio/certflow/apps/control-plane/internal/store"
 	"golang.org/x/crypto/acme"
 )
@@ -40,17 +43,27 @@ type Server struct {
 	sessionTTL  time.Duration
 	sessionIdle time.Duration
 	realtime    *realtimeHub
+	metrics     *observability.Metrics
 	streamCtx   context.Context
 	stopStreams context.CancelFunc
 }
 
 type notificationReadRequest struct {
 	IDs []int64 `json:"ids"`
+	All bool    `json:"all"`
 }
+
+type adminObservabilityResponse struct {
+	observability.Snapshot
+	DatabaseReady     bool  `json:"databaseReady"`
+	DatabaseLatencyMS int64 `json:"databaseLatencyMs"`
+}
+
+type requestIDContextKey struct{}
 
 func New(s *store.Store, box *cryptobox.Box, sessionDurations ...time.Duration) *Server {
 	streamCtx, stopStreams := context.WithCancel(context.Background())
-	server := &Server{store: s, box: box, sessionTTL: 8 * time.Hour, sessionIdle: 30 * time.Minute, realtime: newRealtimeHub(), streamCtx: streamCtx, stopStreams: stopStreams}
+	server := &Server{store: s, box: box, sessionTTL: 8 * time.Hour, sessionIdle: 30 * time.Minute, realtime: newRealtimeHub(), metrics: observability.NewMetrics(), streamCtx: streamCtx, stopStreams: stopStreams}
 	if len(sessionDurations) > 0 {
 		server.sessionTTL = sessionDurations[0]
 	}
@@ -66,11 +79,17 @@ func (s *Server) StopRealtimeStreams() {
 	s.stopStreams()
 }
 
+// Metrics exposes the process-local collector to background runtimes. The
+// collector contains no request or resource data and is safe to share.
+func (s *Server) Metrics() *observability.Metrics { return s.metrics }
+
 func (s *Server) Router() http.Handler {
 	router := chi.NewRouter()
 	router.Use(requestID)
 	router.Use(localizeErrors)
+	router.Use(s.observeHTTP)
 	router.Use(recoverer)
+	router.Handle("/metrics", s.metrics.Handler())
 
 	router.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -91,6 +110,7 @@ func (s *Server) Router() http.Handler {
 
 	router.Route("/api/v1", func(api chi.Router) {
 		api.Use(s.requireAuth)
+		api.Use(s.auditMutations)
 		api.Get("/events", s.streamEvents)
 		api.Get("/notifications", s.listNotifications)
 		api.Post("/notifications/read", s.markNotificationsRead)
@@ -101,6 +121,7 @@ func (s *Server) Router() http.Handler {
 		api.Post("/profile/sessions/revoke-others", s.revokeOtherProfileSessions)
 		api.Get("/dashboard", s.dashboard)
 		api.Get("/admin/dashboard", s.adminDashboard)
+		api.Get("/admin/observability", s.adminObservability)
 		api.Get("/cloud-credentials", s.listCloudCredentials)
 		api.Post("/cloud-credentials", s.createCloudCredential)
 		api.Get("/cloud-credentials/{credentialID}", s.getCloudCredential)
@@ -149,6 +170,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/certificates/{certificateID}", s.getCertificate)
 		api.Patch("/certificates/{certificateID}", s.updateCertificate)
 		api.Delete("/certificates/{certificateID}", s.deleteCertificate)
+		api.Post("/certificates/{certificateID}/lifecycle", s.changeLifecycle)
 		api.Post("/certificates/{certificateID}/issue", s.queueCertificateIssue)
 		api.Get("/certificates/{certificateID}/versions", s.listCertificateVersions)
 		api.Get("/certificates/{certificateID}/relations", s.getCertificateRelations)
@@ -167,8 +189,99 @@ func (s *Server) Router() http.Handler {
 	return router
 }
 
+// auditMutations records who changed a resource and whether the request
+// succeeded. It deliberately excludes request bodies so credentials, private
+// keys, SMTP passwords, and webhook secrets can never enter audit_events.
+func (s *Server) auditMutations(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
+			next.ServeHTTP(w, r)
+			return
+		}
+		recorder := &auditResponseWriter{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(recorder, r)
+		resourceType, resourceID := auditResource(r)
+		summary := map[string]any{"method": r.Method, "path": r.URL.Path, "status": recorder.status}
+		if err := s.store.RecordAuditEvent(r.Context(), store.AuditEvent{
+			ActorSubject: actor(r).ID,
+			Action:       strings.ToLower(r.Method),
+			ResourceType: resourceType,
+			ResourceID:   resourceID,
+			RequestID:    requestIDFromContext(r.Context()),
+			SourceIP:     requestSourceIP(r),
+			Summary:      summary,
+		}); err != nil {
+			slog.Warn("record audit event", "error", err, "action", r.Method, "path", r.URL.Path)
+		}
+	})
+}
+
+type auditResponseWriter struct {
+	http.ResponseWriter
+	status      int
+	wroteHeader bool
+}
+
+func (w *auditResponseWriter) WriteHeader(status int) {
+	if w.wroteHeader {
+		return
+	}
+	w.status = status
+	w.wroteHeader = true
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *auditResponseWriter) Write(value []byte) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(value)
+}
+
+func auditResource(r *http.Request) (string, string) {
+	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if len(parts) < 3 || parts[0] != "api" || parts[1] != "v1" {
+		return "api", ""
+	}
+	resource := strings.TrimSuffix(parts[2], "s")
+	if resource == "auth" || resource == "profile" || resource == "settings" {
+		return resource, ""
+	}
+	resourceID := ""
+	if len(parts) > 3 && looksLikeUUID(parts[3]) {
+		resourceID = parts[3]
+	}
+	return resource, resourceID
+}
+
+func looksLikeUUID(value string) bool {
+	if len(value) != 36 {
+		return false
+	}
+	for index, char := range value {
+		if char == '-' && (index == 8 || index == 13 || index == 18 || index == 23) {
+			continue
+		}
+		if (char < '0' || char > '9') && (char < 'a' || char > 'f') && (char < 'A' || char > 'F') {
+			return false
+		}
+	}
+	return true
+}
+
+func requestSourceIP(r *http.Request) string {
+	// X-Forwarded-For is client-controlled unless a trusted proxy boundary is
+	// explicitly configured. Prefer RemoteAddr so audit records cannot be
+	// forged by an arbitrary caller.
+	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+	if err == nil {
+		return host
+	}
+	return strings.TrimSpace(r.RemoteAddr)
+}
+
 func (s *Server) listCloudCredentials(w http.ResponseWriter, r *http.Request) {
-	credentials, err := s.store.ListCloudCredentials(r.Context())
+	credentials, err := s.store.ListCloudCredentials(personalScope(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "cloud_credentials_unavailable", "could not load cloud credentials")
 		return
@@ -368,7 +481,7 @@ func (s *Server) disableCloudCredential(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) listACMEAccounts(w http.ResponseWriter, r *http.Request) {
-	accounts, err := s.store.ListACMEAccounts(r.Context())
+	accounts, err := s.store.ListACMEAccounts(personalScope(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "acme_accounts_unavailable", "could not load ACME accounts")
 		return
@@ -600,7 +713,7 @@ func (s *Server) deleteACMEAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listDNSAccounts(w http.ResponseWriter, r *http.Request) {
-	accounts, err := s.store.ListDNSAccounts(r.Context())
+	accounts, err := s.store.ListDNSAccounts(personalScope(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "dns_accounts_unavailable", "could not load DNS accounts")
 		return
@@ -836,7 +949,7 @@ func (s *Server) listDNSZones(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listDeploymentTargets(w http.ResponseWriter, r *http.Request) {
-	targets, err := s.store.ListDeploymentTargets(r.Context())
+	targets, err := s.store.ListDeploymentTargets(personalScope(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "deployment_targets_unavailable", "could not load deployment targets")
 		return
@@ -865,6 +978,10 @@ func (s *Server) resolveALBListenerProtocol(w http.ResponseWriter, r *http.Reque
 			writeError(w, http.StatusUnprocessableEntity, "listener_protocol_unsupported", "only HTTPS or QUIC ALB listeners can use certificates")
 			return "", false
 		}
+		if input.Hostname != "" && (listener.Protocol != "HTTPS" || listener.Port != 443 || !validSiteHostname(input.Hostname)) {
+			writeError(w, http.StatusUnprocessableEntity, "invalid_site_hostname", "Use a concrete hostname on an HTTPS 443 listener or leave the check empty")
+			return "", false
+		}
 		return listener.Protocol, true
 	}
 	writeError(w, http.StatusUnprocessableEntity, "alb_listener_not_found", "the selected listener is not available on this ALB")
@@ -880,24 +997,9 @@ func (s *Server) createDeploymentTarget(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusUnprocessableEntity, "invalid_deployment_target", "name, cloud credential, region, load balancer, and listener are required")
 		return
 	}
-	credentials, ok := s.albCredentialsForID(w, r, input.CloudCredentialID)
+	input.Hostname = strings.ToLower(strings.TrimSpace(input.Hostname))
+	protocol, ok := s.resolveALBListenerProtocol(w, r, input)
 	if !ok {
-		return
-	}
-	listeners, err := alb.New().ListListeners(r.Context(), credentials, input.RegionID, input.LoadBalancerID)
-	if err != nil {
-		writeAliyunError(w, err)
-		return
-	}
-	protocol := ""
-	for _, listener := range listeners {
-		if listener.ID == input.ListenerID {
-			protocol = listener.Protocol
-			break
-		}
-	}
-	if protocol != "HTTPS" && protocol != "QUIC" {
-		writeError(w, http.StatusUnprocessableEntity, "listener_protocol_unsupported", "only HTTPS or QUIC ALB listeners can use certificates")
 		return
 	}
 	targetID := id.New()
@@ -930,24 +1032,9 @@ func (s *Server) updateDeploymentTarget(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusUnprocessableEntity, "invalid_deployment_target", "name, cloud credential, region, load balancer, and listener are required")
 		return
 	}
-	credentials, ok := s.albCredentialsForID(w, r, input.CloudCredentialID)
+	input.Hostname = strings.ToLower(strings.TrimSpace(input.Hostname))
+	protocol, ok := s.resolveALBListenerProtocol(w, r, input)
 	if !ok {
-		return
-	}
-	listeners, err := alb.New().ListListeners(r.Context(), credentials, input.RegionID, input.LoadBalancerID)
-	if err != nil {
-		writeAliyunError(w, err)
-		return
-	}
-	protocol := ""
-	for _, listener := range listeners {
-		if listener.ID == input.ListenerID {
-			protocol = listener.Protocol
-			break
-		}
-	}
-	if protocol != "HTTPS" && protocol != "QUIC" {
-		writeError(w, http.StatusUnprocessableEntity, "listener_protocol_unsupported", "only HTTPS or QUIC ALB listeners can use certificates")
 		return
 	}
 	if err := s.store.UpdateDeploymentTarget(r.Context(), chi.URLParam(r, "targetID"), input, protocol); err != nil {
@@ -1071,8 +1158,12 @@ func (s *Server) updateAutomation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.UpdateAutomationTask(r.Context(), chi.URLParam(r, "automationID"), input); err != nil {
+		if errors.Is(err, store.ErrManualRenewal) {
+			writeError(w, http.StatusUnprocessableEntity, "manual_renewal", err.Error())
+			return
+		}
 		if errors.Is(err, store.ErrAutomationNameExists) {
-			writeError(w, http.StatusConflict, "automation_name_exists", "自动化任务名称已存在，请使用其他名称")
+			writeError(w, http.StatusConflict, "automation_name_exists", "Automation task name already exists")
 			return
 		}
 		writeResourceUpdateError(w, err, "automation task")
@@ -1109,6 +1200,7 @@ func (s *Server) createAutomation(w http.ResponseWriter, r *http.Request) {
 	taskID := id.New()
 	var err error
 	if input.InlineDeploymentTarget != nil {
+		input.InlineDeploymentTarget.Hostname = strings.ToLower(strings.TrimSpace(input.InlineDeploymentTarget.Hostname))
 		protocol, ok := s.resolveALBListenerProtocol(w, r, *input.InlineDeploymentTarget)
 		if !ok {
 			return
@@ -1122,8 +1214,12 @@ func (s *Server) createAutomation(w http.ResponseWriter, r *http.Request) {
 		err = s.store.CreateAutomationTask(r.Context(), taskID, input)
 	}
 	if err != nil {
+		if errors.Is(err, store.ErrManualRenewal) {
+			writeError(w, http.StatusUnprocessableEntity, "manual_renewal", err.Error())
+			return
+		}
 		if errors.Is(err, store.ErrAutomationNameExists) {
-			writeError(w, http.StatusConflict, "automation_name_exists", "自动化任务名称已存在，请使用其他名称")
+			writeError(w, http.StatusConflict, "automation_name_exists", "Automation task name already exists")
 			return
 		}
 		writeError(w, http.StatusUnprocessableEntity, "automation_create_failed", err.Error())
@@ -1293,15 +1389,6 @@ func verifyDNSZones(ctx context.Context, provider cloudprovider.DNSProvider, cre
 	return nil
 }
 
-func writeAliyunError(w http.ResponseWriter, err error) {
-	var provider *aliyunrpc.Error
-	if errors.As(err, &provider) {
-		writeError(w, http.StatusUnprocessableEntity, "aliyun_"+provider.Code, provider.Message)
-		return
-	}
-	writeError(w, http.StatusBadGateway, "aliyun_unavailable", "Aliyun API is unavailable")
-}
-
 // writeALBOperationError keeps an Aliyun permission failure actionable without
 // exposing the signed request or cloud credential.  The provider error code is
 // intentionally retained for support, while the UI receives the exact RAM
@@ -1417,6 +1504,29 @@ func (s *Server) adminDashboard(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, dashboard)
 }
 
+// adminObservability exposes a small process-local runtime snapshot to the
+// administrator console. Full metric history remains the responsibility of
+// Prometheus/Grafana, which scrapes the unauthenticated private /metrics path.
+func (s *Server) adminObservability(w http.ResponseWriter, r *http.Request) {
+	if !requireAdmin(w, r) {
+		return
+	}
+	started := time.Now()
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	err := s.store.Ping(ctx)
+	cancel()
+	response := adminObservabilityResponse{
+		Snapshot:          s.metrics.Snapshot(),
+		DatabaseReady:     err == nil,
+		DatabaseLatencyMS: time.Since(started).Milliseconds(),
+	}
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, response)
+		return
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
 func (s *Server) listCertificates(w http.ResponseWriter, r *http.Request) {
 	certificates, err := s.store.ListCertificates(personalScope(r))
 	if err != nil {
@@ -1521,12 +1631,22 @@ func (s *Server) getCertificateRelations(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request) {
-	notifications, err := s.store.ListNotifications(r.Context(), 30)
+	page, pageSize, err := notificationPagination(r)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, "invalid_notification_pagination", "page must be positive and pageSize must be between 1 and 100")
+		return
+	}
+	notifications, err := s.store.ListNotifications(r.Context(), domain.NotificationQuery{
+		Page:     page,
+		PageSize: pageSize,
+		Query:    r.URL.Query().Get("q"),
+		Unread:   r.URL.Query().Get("unread") == "true",
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "notifications_unavailable", "could not load notifications")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": notifications})
+	writeJSON(w, http.StatusOK, notifications)
 }
 
 func (s *Server) markNotificationsRead(w http.ResponseWriter, r *http.Request) {
@@ -1534,15 +1654,40 @@ func (s *Server) markNotificationsRead(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &input) {
 		return
 	}
-	if len(input.IDs) > 100 {
+	if !input.All && len(input.IDs) > 100 {
 		writeError(w, http.StatusUnprocessableEntity, "notification_read_limit", "at most 100 notifications can be updated at once")
 		return
 	}
-	if err := s.store.MarkNotificationsRead(r.Context(), input.IDs); err != nil {
+	var err error
+	if input.All {
+		err = s.store.MarkAllNotificationsRead(r.Context())
+	} else {
+		err = s.store.MarkNotificationsRead(r.Context(), input.IDs)
+	}
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "notification_read_failed", "could not update notification state")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func notificationPagination(r *http.Request) (int, int, error) {
+	page, pageSize := 1, 20
+	if raw := strings.TrimSpace(r.URL.Query().Get("page")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 {
+			return 0, 0, errors.New("invalid page")
+		}
+		page = parsed
+	}
+	if raw := strings.TrimSpace(r.URL.Query().Get("pageSize")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || parsed > 100 {
+			return 0, 0, errors.New("invalid page size")
+		}
+		pageSize = parsed
+	}
+	return page, pageSize, nil
 }
 
 func (s *Server) listExecutions(w http.ResponseWriter, r *http.Request) {
@@ -1581,6 +1726,10 @@ func (s *Server) createCertificate(w http.ResponseWriter, r *http.Request) {
 
 	id, err := s.store.CreateCertificate(r.Context(), input)
 	if err != nil {
+		if errors.Is(err, store.ErrSiteUnavailable) {
+			writeError(w, http.StatusConflict, "site_unavailable", "Site is unavailable or its ALB listener already has a certificate binding")
+			return
+		}
 		if errors.Is(err, store.ErrDNSZoneNotAllowed) {
 			writeError(w, http.StatusUnprocessableEntity, "certificate_dns_zone_not_allowed", "one or more certificate domains are outside the DNS account allowlist")
 			return
@@ -1791,7 +1940,7 @@ func validateAutomation(input domain.CreateAutomationTaskInput) error {
 	if input.ActionType != "renew_certificate" && input.ActionType != "upload_ssl" && input.ActionType != "deploy_alb" && input.ActionType != "renew_and_deploy_alb" {
 		return errors.New("automation action type is invalid")
 	}
-	if input.ActionType == "renew_certificate" && (input.IntervalMinutes < 60 || input.IntervalMinutes > 10080) {
+	if input.IntervalMinutes != 0 && (input.IntervalMinutes < 60 || input.IntervalMinutes > 10080) {
 		return errors.New("interval must be between 60 minutes and 7 days")
 	}
 	if input.ActionType == "upload_ssl" && strings.TrimSpace(input.CloudCredentialID) == "" {
@@ -1832,6 +1981,16 @@ func validZone(zone string) bool {
 }
 
 func validateCertificate(input domain.CreateCertificateInput) error {
+	if input.AutoRenew && input.ValidationMode != "auto" {
+		return store.ErrManualRenewal
+	}
+	seen := make(map[string]bool)
+	for _, target := range input.DeploymentTargetIDs {
+		if target == "" || seen[target] {
+			return store.ErrSiteUnavailable
+		}
+		seen[target] = true
+	}
 	if strings.TrimSpace(input.Name) == "" {
 		return errors.New("name is required")
 	}
@@ -1890,6 +2049,62 @@ func redundantExactDomain(domains []string) (string, string) {
 	return "", ""
 }
 
+// observeHTTP records route-level latency after chi has resolved the final
+// route pattern. It deliberately excludes Prometheus scrapes themselves so
+// monitoring traffic cannot hide application traffic in the request series.
+func (s *Server) observeHTTP(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/metrics" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		s.metrics.HTTPStarted(r.Method)
+		started := time.Now()
+		recorder := &metricsResponseWriter{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(recorder, r)
+		route := chi.RouteContext(r.Context()).RoutePattern()
+		if route == "" {
+			route = "unmatched"
+		}
+		s.metrics.HTTPFinished(r.Method, route, recorder.status, time.Since(started))
+	})
+}
+
+// metricsResponseWriter retains streaming support for the authenticated SSE
+// endpoint while capturing the final status code for the HTTP middleware.
+type metricsResponseWriter struct {
+	http.ResponseWriter
+	status      int
+	wroteHeader bool
+}
+
+func (w *metricsResponseWriter) WriteHeader(status int) {
+	if w.wroteHeader {
+		return
+	}
+	w.status = status
+	w.wroteHeader = true
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *metricsResponseWriter) Write(value []byte) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(value)
+}
+
+func (w *metricsResponseWriter) Flush() {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+func (w *metricsResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 func requestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requestID := r.Header.Get("X-Request-ID")
@@ -1897,14 +2112,20 @@ func requestID(next http.Handler) http.Handler {
 			requestID = id.New()
 		}
 		w.Header().Set("X-Request-ID", requestID)
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestIDContextKey{}, requestID)))
 	})
+}
+
+func requestIDFromContext(ctx context.Context) string {
+	requestID, _ := ctx.Value(requestIDContextKey{}).(string)
+	return requestID
 }
 
 func recoverer(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
-			if recover() != nil {
+			if recovered := recover(); recovered != nil {
+				slog.Error("http handler panicked", "request_id", requestIDFromContext(r.Context()), "method", r.Method, "path", r.URL.Path, "error", fmt.Sprint(recovered))
 				writeError(w, http.StatusInternalServerError, "internal_error", "unexpected server error")
 			}
 		}()
@@ -1931,6 +2152,10 @@ func writeErrorWithDetails(w http.ResponseWriter, status int, code, message stri
 }
 
 func writeResourceUpdateError(w http.ResponseWriter, err error, resource string) {
+	if errors.Is(err, store.ErrSiteUnavailable) {
+		writeError(w, http.StatusConflict, "site_unavailable", "Unlink the listener before changing its binding")
+		return
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "resource_not_found", resource+" was not found")
 		return
@@ -1954,4 +2179,84 @@ func writeResourceDeleteError(w http.ResponseWriter, err error, resource string)
 		return
 	}
 	writeError(w, http.StatusInternalServerError, "resource_delete_failed", "could not delete "+resource)
+}
+
+func (s *Server) changeLifecycle(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Action    string `json:"action"`
+		CurrentID string `json:"currentId"`
+		VersionID string `json:"versionId"`
+		TargetID  string `json:"targetId"`
+	}
+	if !decodeBody(w, r, &input) {
+		return
+	}
+	certID := chi.URLParam(r, "certificateID")
+	var err error
+	if input.Action == "rollback" {
+		err = s.store.RollbackCertificate(r.Context(), certID, input.CurrentID, input.VersionID, func(ciphertext, key []byte, domains []string) error {
+			leaf, err := s.box.Open("certificate_version", input.VersionID, ciphertext)
+			if err != nil {
+				return err
+			}
+			private, err := s.box.Open("certificate_version", input.VersionID, key)
+			if err != nil {
+				return err
+			}
+			pair, err := tls.X509KeyPair(leaf, private)
+			if err != nil {
+				return err
+			}
+			parsed, err := x509.ParseCertificate(pair.Certificate[0])
+			if err != nil {
+				return err
+			}
+			now := time.Now()
+			if now.Before(parsed.NotBefore) || !now.Before(parsed.NotAfter) || len(domains) == 0 {
+				return store.ErrRollbackUnavailable
+			}
+			for _, domain := range domains {
+				if err := parsed.VerifyHostname(domain); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	} else {
+		err = s.store.ChangeLifecycle(r.Context(), certID, input.Action, input.TargetID)
+	}
+	switch {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, pgx.ErrNoRows):
+		writeError(w, 404, "certificate_not_found", "Certificate not found")
+	case errors.Is(err, store.ErrRollbackUnavailable):
+		writeError(w, 409, "rollback_unavailable", "No matching valid previous version. Refresh and check all domain names.")
+	case errors.Is(err, store.ErrManualRenewal):
+		writeError(w, 422, "manual_renewal", err.Error())
+	case errors.Is(err, store.ErrAutomationRunInProgress):
+		writeError(w, 409, "automation_run_in_progress", "A certificate operation is already in progress")
+	case errors.Is(err, store.ErrSiteUnavailable):
+		writeError(w, 409, "site_unavailable", "Site is unavailable or its ALB listener already has a certificate binding")
+	default:
+		writeError(w, 500, "lifecycle_update_failed", "Could not update certificate settings")
+	}
+}
+
+func validSiteHostname(host string) bool {
+	if len(host) > 253 || net.ParseIP(host) != nil || !strings.Contains(host, ".") {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, ch := range label {
+			valid := ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9' || ch == '-'
+			if !valid {
+				return false
+			}
+		}
+	}
+	return true
 }

@@ -113,16 +113,17 @@ type RefreshSession struct {
 // ClaimedJob is the immutable task snapshot handed to a worker after its lease
 // and user-visible execution attempt have been persisted.
 type ClaimedJob struct {
-	ID                 string
-	Kind               string
-	Payload            json.RawMessage
-	Attempt            int
-	MaxAttempts        int
-	ExecutionID        string
-	CertificateID      string
-	DeploymentTargetID string
-	AutomationTaskID   string
-	AutomationRunID    string
+	ID                   string
+	Kind                 string
+	Payload              json.RawMessage
+	Attempt              int
+	MaxAttempts          int
+	ExecutionID          string
+	CertificateID        string
+	DeploymentTargetID   string
+	CertificateVersionID string
+	AutomationTaskID     string
+	AutomationRunID      string
 }
 
 type ClaimedNotificationDelivery struct {
@@ -144,9 +145,13 @@ type PersonalWebhookSettings struct {
 }
 
 type DeploymentConfiguration struct {
+	VersionInvalid        bool
+	ListenerConflict      bool
 	CertificateID         string
 	TargetID              string
 	TargetName            string
+	Hostname              string
+	Protocol              string
 	RegionID              string
 	LoadBalancerID        string
 	ListenerID            string
@@ -213,11 +218,12 @@ type AutomationRunQueueResult struct {
 // worker needs. Ciphertexts are deliberately returned only to a worker, never
 // through an HTTP response.
 type IssueConfiguration struct {
-	CertificateID  string
-	KeyAlgorithm   string
-	ValidationMode string
-	Domains        []string
-	ACMEAccount    struct {
+	CurrentVersionID string
+	CertificateID    string
+	KeyAlgorithm     string
+	ValidationMode   string
+	Domains          []string
+	ACMEAccount      struct {
 		ID                   string
 		DirectoryURL         string
 		Email                string
@@ -290,6 +296,29 @@ func (s *Store) Ping(ctx context.Context) error {
 	return s.pool.Ping(ctx)
 }
 
+// QueuedJobCount is intentionally a small aggregate used by the worker's
+// periodic telemetry refresh. It never returns job payloads or identifiers.
+func (s *Store) QueuedJobCount(ctx context.Context) (int, error) {
+	var count int
+	err := s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM jobs WHERE status = 'queued'`).Scan(&count)
+	return count, err
+}
+
+// CertificateExpiringCounts returns the issued certificate inventory that is
+// within the two operational warning windows. Expired certificates are not
+// counted as "expiring"; their status is tracked through execution failures.
+func (s *Store) CertificateExpiringCounts(ctx context.Context) (within7Days, within30Days int, err error) {
+	err = s.pool.QueryRow(ctx, `
+		SELECT
+			COUNT(*) FILTER (WHERE v.not_after > now() AND v.not_after <= now() + interval '7 days'),
+			COUNT(*) FILTER (WHERE v.not_after > now() AND v.not_after <= now() + interval '30 days')
+		FROM certificates c
+		JOIN certificate_versions v ON v.id = c.current_certificate_version_id
+		WHERE c.deleted_at IS NULL AND c.status = 'issued'
+	`).Scan(&within7Days, &within30Days)
+	return within7Days, within30Days, err
+}
+
 // ListRealtimeEvents returns a bounded replay stream. Administrators see all
 // events; standard users see only their owned resources.
 func (s *Store) ListRealtimeEvents(ctx context.Context, afterID int64, limit int) ([]domain.RealtimeEvent, error) {
@@ -341,22 +370,47 @@ func (s *Store) PruneRealtimeEvents(ctx context.Context, before time.Time) (int6
 	return result.RowsAffected(), nil
 }
 
-func (s *Store) ListNotifications(ctx context.Context, limit int) ([]domain.Notification, error) {
-	if limit < 1 || limit > 100 {
-		limit = 30
+func (s *Store) ListNotifications(ctx context.Context, query domain.NotificationQuery) (domain.NotificationPage, error) {
+	if query.Page < 1 {
+		query.Page = 1
+	}
+	if query.PageSize < 1 || query.PageSize > 100 {
+		query.PageSize = 20
 	}
 	userID := actorID(ctx)
+	if userID == "" {
+		return domain.NotificationPage{}, errors.New("notification reader is missing")
+	}
+	search := strings.TrimSpace(query.Query)
+	if len(search) > 120 {
+		search = search[:120]
+	}
+	var total, unreadCount int
+	if err := s.pool.QueryRow(ctx, `
+		SELECT count(*), count(*) FILTER (WHERE r.realtime_event_id IS NULL)
+		FROM realtime_events e
+		LEFT JOIN user_notification_reads r ON r.realtime_event_id = e.id AND r.user_id = $1::uuid
+		WHERE e.owner_user_id = $1::uuid
+		  AND ($2 = '' OR e.topic ILIKE '%' || $2 || '%' OR e.resource_type ILIKE '%' || $2 || '%'
+		       OR e.status ILIKE '%' || $2 || '%' OR COALESCE(e.payload->>'name', '') ILIKE '%' || $2 || '%')
+		  AND (NOT $3 OR r.realtime_event_id IS NULL)
+	`, userID, search, query.Unread).Scan(&total, &unreadCount); err != nil {
+		return domain.NotificationPage{}, err
+	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT e.id, e.owner_user_id::text, e.topic, e.resource_type, e.resource_id::text,
 			e.status, e.payload, e.created_at, r.read_at
 		FROM realtime_events e
 		LEFT JOIN user_notification_reads r ON r.realtime_event_id = e.id AND r.user_id = $1::uuid
-		WHERE $2 = '' OR e.owner_user_id = $2::uuid
+		WHERE e.owner_user_id = $1::uuid
+		  AND ($2 = '' OR e.topic ILIKE '%' || $2 || '%' OR e.resource_type ILIKE '%' || $2 || '%'
+		       OR e.status ILIKE '%' || $2 || '%' OR COALESCE(e.payload->>'name', '') ILIKE '%' || $2 || '%')
+		  AND (NOT $3 OR r.realtime_event_id IS NULL)
 		ORDER BY e.id DESC
-		LIMIT $3
-	`, userID, ownerID(ctx), limit)
+		LIMIT $4 OFFSET $5
+	`, userID, search, query.Unread, query.PageSize, (query.Page-1)*query.PageSize)
 	if err != nil {
-		return nil, err
+		return domain.NotificationPage{}, err
 	}
 	defer rows.Close()
 	notifications := make([]domain.Notification, 0)
@@ -364,14 +418,17 @@ func (s *Store) ListNotifications(ctx context.Context, limit int) ([]domain.Noti
 		var notification domain.Notification
 		var payload []byte
 		if err := rows.Scan(&notification.ID, &notification.OwnerUserID, &notification.Topic, &notification.ResourceType, &notification.ResourceID, &notification.Status, &payload, &notification.CreatedAt, &notification.ReadAt); err != nil {
-			return nil, err
+			return domain.NotificationPage{}, err
 		}
 		if err := json.Unmarshal(payload, &notification.Payload); err != nil {
-			return nil, err
+			return domain.NotificationPage{}, err
 		}
 		notifications = append(notifications, notification)
 	}
-	return notifications, rows.Err()
+	if err := rows.Err(); err != nil {
+		return domain.NotificationPage{}, err
+	}
+	return domain.NotificationPage{Data: notifications, Page: query.Page, PageSize: query.PageSize, Total: total, UnreadCount: unreadCount}, nil
 }
 
 func (s *Store) MarkNotificationsRead(ctx context.Context, eventIDs []int64) error {
@@ -387,9 +444,27 @@ func (s *Store) MarkNotificationsRead(ctx context.Context, eventIDs []int64) err
 		SELECT $1::uuid, e.id, now()
 		FROM unnest($2::bigint[]) AS requested(id)
 		JOIN realtime_events e ON e.id = requested.id
-		WHERE $3 = '' OR e.owner_user_id = $3::uuid
+		WHERE e.owner_user_id = $3::uuid
 		ON CONFLICT (user_id, realtime_event_id) DO NOTHING
-	`, userID, eventIDs, ownerID(ctx))
+	`, userID, eventIDs, userID)
+	return err
+}
+
+// MarkAllNotificationsRead keeps inbox actions server-side, so a user can
+// clear their whole notification history without loading every page first.
+func (s *Store) MarkAllNotificationsRead(ctx context.Context) error {
+	userID := actorID(ctx)
+	if userID == "" {
+		return errors.New("notification reader is missing")
+	}
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO user_notification_reads (user_id, realtime_event_id, read_at)
+		SELECT $1::uuid, e.id, now()
+		FROM realtime_events e
+		LEFT JOIN user_notification_reads r ON r.user_id = $1::uuid AND r.realtime_event_id = e.id
+		WHERE e.owner_user_id = $1::uuid AND r.realtime_event_id IS NULL
+		ON CONFLICT (user_id, realtime_event_id) DO NOTHING
+	`, userID)
 	return err
 }
 
@@ -758,8 +833,10 @@ func (s *Store) AdminDashboard(ctx context.Context) (domain.AdminDashboard, erro
 func (s *Store) ListCertificates(ctx context.Context) ([]domain.CertificateSummary, error) {
 	owner := ownerID(ctx)
 	rows, err := s.pool.Query(ctx, `
-		SELECT c.id, c.name, c.status, c.key_algorithm, c.validation_mode, v.not_after, COALESCE(v.sha256_fingerprint, ''), c.last_issued_at, COALESCE(c.last_error, ''), c.created_at,
-			COALESCE(array_agg(d.domain ORDER BY d.position) FILTER (WHERE d.id IS NOT NULL), '{}')
+		SELECT c.id, c.name, c.status, c.key_algorithm, c.validation_mode, v.not_after, COALESCE(v.sha256_fingerprint, ''), c.last_issued_at, COALESCE(c.last_error, ''), COALESCE(c.last_error_code, ''), c.created_at,
+			COALESCE(array_agg(d.domain ORDER BY d.position) FILTER (WHERE d.id IS NOT NULL), '{}'),
+            EXISTS(SELECT 1 FROM automation_tasks a WHERE a.certificate_id=c.id AND a.enabled AND a.deleted_at IS NULL AND a.action_type='renew_certificate'),
+            (SELECT count(DISTINCT deployment_target_id) FROM certificate_site_links l WHERE l.certificate_id=c.id AND l.auto_deploy)
 		FROM certificates c
 		LEFT JOIN certificate_versions v ON v.id = c.current_certificate_version_id
 		LEFT JOIN certificate_domains d ON d.certificate_id = c.id
@@ -777,7 +854,7 @@ func (s *Store) ListCertificates(ctx context.Context) ([]domain.CertificateSumma
 		var certificate domain.CertificateSummary
 		if err := rows.Scan(
 			&certificate.ID, &certificate.Name, &certificate.Status, &certificate.KeyAlgorithm, &certificate.ValidationMode,
-			&certificate.NotAfter, &certificate.Fingerprint, &certificate.LastIssuedAt, &certificate.LastError, &certificate.CreatedAt, &certificate.Domains,
+			&certificate.NotAfter, &certificate.Fingerprint, &certificate.LastIssuedAt, &certificate.LastError, &certificate.LastErrorCode, &certificate.CreatedAt, &certificate.Domains, &certificate.AutoRenew, &certificate.SiteCount,
 		); err != nil {
 			return nil, err
 		}
@@ -792,10 +869,12 @@ func (s *Store) GetCertificate(ctx context.Context, certificateID string) (domai
 	err := s.pool.QueryRow(ctx, `
 		SELECT c.id, c.name, c.status, c.key_algorithm, c.validation_mode,
 			v.not_after, COALESCE(v.sha256_fingerprint, ''), c.last_issued_at,
-			COALESCE(c.last_error, ''), c.created_at,
+			COALESCE(c.last_error, ''), COALESCE(c.last_error_code, ''), c.created_at,
 			COALESCE(c.acme_account_id::text, ''), COALESCE(c.default_dns_account_id::text, ''),
 			c.renew_before_days,
-			COALESCE(array_agg(d.domain ORDER BY d.position) FILTER (WHERE d.id IS NOT NULL), '{}')
+			COALESCE(array_agg(d.domain ORDER BY d.position) FILTER (WHERE d.id IS NOT NULL), '{}'),
+            EXISTS(SELECT 1 FROM automation_tasks a WHERE a.certificate_id=c.id AND a.enabled AND a.deleted_at IS NULL AND a.action_type='renew_certificate'),
+            (SELECT count(DISTINCT deployment_target_id) FROM certificate_site_links l WHERE l.certificate_id=c.id AND l.auto_deploy)
 		FROM certificates c
 		LEFT JOIN certificate_versions v ON v.id = c.current_certificate_version_id
 		LEFT JOIN certificate_domains d ON d.certificate_id = c.id
@@ -804,9 +883,9 @@ func (s *Store) GetCertificate(ctx context.Context, certificateID string) (domai
 	`, certificateID, ownerID(ctx)).Scan(
 		&certificate.ID, &certificate.Name, &certificate.Status, &certificate.KeyAlgorithm,
 		&certificate.ValidationMode, &certificate.NotAfter, &certificate.Fingerprint,
-		&certificate.LastIssuedAt, &certificate.LastError, &certificate.CreatedAt,
+		&certificate.LastIssuedAt, &certificate.LastError, &certificate.LastErrorCode, &certificate.CreatedAt,
 		&certificate.AcmeAccountID, &certificate.DefaultDNSAccountID, &certificate.RenewBeforeDays,
-		&certificate.Domains,
+		&certificate.Domains, &certificate.AutoRenew, &certificate.SiteCount,
 	)
 	return certificate, err
 }
@@ -865,7 +944,7 @@ func (s *Store) GetCertificateRelations(ctx context.Context, certificateID strin
 	}
 
 	automationRows, err := s.pool.Query(ctx, `
-		SELECT id, name, action_type, enabled, COALESCE(last_status, '')
+		SELECT id, name, action_type, enabled, COALESCE(last_status, ''), next_run_at
 		FROM automation_tasks
 		WHERE certificate_id = $1 AND deleted_at IS NULL AND ($2 = '' OR owner_user_id = $2::uuid)
 		ORDER BY created_at DESC
@@ -876,7 +955,7 @@ func (s *Store) GetCertificateRelations(ctx context.Context, certificateID strin
 	defer automationRows.Close()
 	for automationRows.Next() {
 		var item domain.CertificateAutomationReference
-		if err := automationRows.Scan(&item.ID, &item.Name, &item.ActionType, &item.Enabled, &item.LastStatus); err != nil {
+		if err := automationRows.Scan(&item.ID, &item.Name, &item.ActionType, &item.Enabled, &item.LastStatus, &item.NextRunAt); err != nil {
 			return domain.CertificateRelations{}, err
 		}
 		relations.Automations = append(relations.Automations, item)
@@ -885,25 +964,8 @@ func (s *Store) GetCertificateRelations(ctx context.Context, certificateID strin
 		return domain.CertificateRelations{}, err
 	}
 
-	deploymentRows, err := s.pool.Query(ctx, `
-		SELECT d.id, d.deployment_target_id, t.name, d.enabled, d.auto_deploy, d.last_deployed_at, COALESCE(d.last_error, '')
-		FROM certificate_deployments d
-		JOIN deployment_targets t ON t.id = d.deployment_target_id
-		WHERE d.certificate_id = $1 AND ($2 = '' OR d.owner_user_id = $2::uuid)
-		ORDER BY d.created_at DESC
-	`, certificateID, ownerID(ctx))
-	if err != nil {
-		return domain.CertificateRelations{}, err
-	}
-	defer deploymentRows.Close()
-	for deploymentRows.Next() {
-		var item domain.CertificateDeploymentReference
-		if err := deploymentRows.Scan(&item.ID, &item.TargetID, &item.TargetName, &item.Enabled, &item.AutoDeploy, &item.LastDeployedAt, &item.LastError); err != nil {
-			return domain.CertificateRelations{}, err
-		}
-		relations.Deployments = append(relations.Deployments, item)
-	}
-	return relations, deploymentRows.Err()
+	relations.Deployments, err = s.certificateSites(ctx, certificateID)
+	return relations, err
 }
 
 // QueueCertificateIssue enqueues a fresh issuance after an operator confirms
@@ -915,12 +977,9 @@ func (s *Store) QueueCertificateIssue(ctx context.Context, certificateID string)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	owner := ownerID(ctx)
-	var exists bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM certificates WHERE id = $1 AND deleted_at IS NULL AND ($2 = '' OR owner_user_id = $2::uuid))`, certificateID, owner).Scan(&exists); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT id FROM certificates WHERE id=$1 AND deleted_at IS NULL
+		AND ($2='' OR owner_user_id=$2::uuid) FOR UPDATE`, certificateID, owner).Scan(&certificateID); err != nil {
 		return "", err
-	}
-	if !exists {
-		return "", pgx.ErrNoRows
 	}
 	var inProgress bool
 	if err := tx.QueryRow(ctx, `
@@ -941,7 +1000,7 @@ func (s *Store) QueueCertificateIssue(ctx context.Context, certificateID string)
 	`, jobID, certificateID, "manual:"+id.New()); err != nil {
 		return "", err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE certificates SET status = 'pending', last_error = NULL, updated_at = now() WHERE id = $1`, certificateID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE certificates SET status = 'pending', last_error = NULL, last_error_code = NULL, updated_at = now() WHERE id = $1`, certificateID); err != nil {
 		return "", err
 	}
 	if _, err := tx.Exec(ctx, `
@@ -989,28 +1048,46 @@ func (s *Store) UpdateCertificate(ctx context.Context, certificateID string, inp
 			return err
 		}
 	}
+	if input.ValidationMode == "manual" {
+		if err := s.setRenewal(ctx, tx, certificateID, input.Name, false); err != nil {
+			return err
+		}
+	}
 	return tx.Commit(ctx)
 }
 
 func (s *Store) DeleteCertificate(ctx context.Context, certificateID string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var owner string
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(owner_user_id::text,'') FROM certificates WHERE id=$1 AND deleted_at IS NULL
+		AND ($2='' OR owner_user_id=$2::uuid) FOR UPDATE`, certificateID, ownerID(ctx)).Scan(&owner); err != nil {
+		return err
+	}
 	var inUse bool
-	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (
-		SELECT 1 FROM automation_tasks WHERE certificate_id = $1 AND deleted_at IS NULL
-		UNION ALL SELECT 1 FROM certificate_deployments WHERE certificate_id = $1 AND enabled
-	)`, certificateID).Scan(&inUse); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM automation_tasks WHERE certificate_id=$1 AND deleted_at IS NULL
+		  AND NOT (lifecycle_managed AND action_type='renew_certificate' AND NOT enabled AND owner_user_id::text=$2)
+		UNION ALL SELECT 1 FROM certificate_deployments WHERE certificate_id=$1 AND enabled
+		UNION ALL SELECT 1 FROM jobs WHERE payload->>'certificate_id'=$1::text AND kind IN ('issue','renew','deploy')
+		  AND status IN ('queued','running','waiting_user')
+	)`, certificateID, owner).Scan(&inUse); err != nil {
 		return err
 	}
 	if inUse {
 		return ErrResourceInUse
 	}
-	result, err := s.pool.Exec(ctx, `UPDATE certificates SET deleted_at = now(), updated_at = now() WHERE id = $1 AND deleted_at IS NULL AND ($2 = '' OR owner_user_id = $2::uuid)`, certificateID, ownerID(ctx))
-	if err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE automation_tasks SET deleted_at=now(),updated_at=now()
+		WHERE certificate_id=$1 AND lifecycle_managed AND NOT enabled AND deleted_at IS NULL`, certificateID); err != nil {
 		return err
 	}
-	if result.RowsAffected() == 0 {
-		return pgx.ErrNoRows
+	if _, err := tx.Exec(ctx, `UPDATE certificates SET deleted_at=now(), updated_at=now() WHERE id=$1`, certificateID); err != nil {
+		return err
 	}
-	return nil
+	return tx.Commit(ctx)
 }
 
 func (s *Store) ListExecutions(ctx context.Context) ([]domain.ExecutionSummary, error) {
@@ -1068,6 +1145,20 @@ func (s *Store) CreateCertificate(ctx context.Context, input domain.CreateCertif
 
 	for position, domainName := range input.Domains {
 		if _, err := tx.Exec(ctx, `INSERT INTO certificate_domains (id, certificate_id, domain, position) VALUES ($1, $2, $3, $4)`, id.New(), certificateID, domainName, position); err != nil {
+			return "", err
+		}
+	}
+
+	if input.AutoRenew {
+		if input.ValidationMode != "auto" {
+			return "", ErrManualRenewal
+		}
+		if err := s.setRenewal(ctx, tx, certificateID, input.Name, true); err != nil {
+			return "", err
+		}
+	}
+	for _, targetID := range input.DeploymentTargetIDs {
+		if err := bindSite(ctx, tx, certificateID, targetID); err != nil {
 			return "", err
 		}
 	}
@@ -1155,7 +1246,7 @@ func (s *Store) ListAutomationTasks(ctx context.Context) ([]domain.AutomationTas
 	owner := ownerID(ctx)
 	rows, err := s.pool.Query(ctx, `
 		SELECT a.id, a.name, a.certificate_id, c.name, a.action_type, a.interval_minutes, a.enabled,
-			a.next_run_at, a.last_run_at, a.last_status, COALESCE(a.last_error, ''),
+			a.next_run_at, a.last_run_at, a.last_status, COALESCE(a.last_error, ''), COALESCE(a.last_error_code, ''),
 			(SELECT count(*) FROM automation_task_targets t WHERE t.automation_task_id = a.id AND t.enabled),
 			COALESCE(a.cloud_credential_id::text, ''),
 			COALESCE((SELECT array_agg(t.deployment_target_id::text ORDER BY t.position) FROM automation_task_targets t WHERE t.automation_task_id = a.id AND t.enabled), '{}'), a.created_at
@@ -1169,7 +1260,7 @@ func (s *Store) ListAutomationTasks(ctx context.Context) ([]domain.AutomationTas
 	items := make([]domain.AutomationTaskSummary, 0)
 	for rows.Next() {
 		var item domain.AutomationTaskSummary
-		if err := rows.Scan(&item.ID, &item.Name, &item.CertificateID, &item.CertificateName, &item.ActionType, &item.IntervalMinutes, &item.Enabled, &item.NextRunAt, &item.LastRunAt, &item.LastStatus, &item.LastError, &item.TargetCount, &item.CloudCredentialID, &item.TargetIDs, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.Name, &item.CertificateID, &item.CertificateName, &item.ActionType, &item.IntervalMinutes, &item.Enabled, &item.NextRunAt, &item.LastRunAt, &item.LastStatus, &item.LastError, &item.LastErrorCode, &item.TargetCount, &item.CloudCredentialID, &item.TargetIDs, &item.CreatedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -1181,12 +1272,12 @@ func (s *Store) GetAutomationTask(ctx context.Context, taskID string) (domain.Au
 	var item domain.AutomationTaskSummary
 	err := s.pool.QueryRow(ctx, `
 		SELECT a.id, a.name, a.certificate_id, c.name, a.action_type, a.interval_minutes, a.enabled,
-			a.next_run_at, a.last_run_at, a.last_status, COALESCE(a.last_error, ''),
+			a.next_run_at, a.last_run_at, a.last_status, COALESCE(a.last_error, ''), COALESCE(a.last_error_code, ''),
 			(SELECT count(*) FROM automation_task_targets t WHERE t.automation_task_id = a.id AND t.enabled),
 			COALESCE(a.cloud_credential_id::text, ''), COALESCE((SELECT array_agg(t.deployment_target_id::text ORDER BY t.position) FROM automation_task_targets t WHERE t.automation_task_id = a.id AND t.enabled), '{}'), a.created_at
 		FROM automation_tasks a JOIN certificates c ON c.id = a.certificate_id
 		WHERE a.id = $1 AND a.deleted_at IS NULL AND ($2 = '' OR a.owner_user_id = $2::uuid)
-	`, taskID, ownerID(ctx)).Scan(&item.ID, &item.Name, &item.CertificateID, &item.CertificateName, &item.ActionType, &item.IntervalMinutes, &item.Enabled, &item.NextRunAt, &item.LastRunAt, &item.LastStatus, &item.LastError, &item.TargetCount, &item.CloudCredentialID, &item.TargetIDs, &item.CreatedAt)
+	`, taskID, ownerID(ctx)).Scan(&item.ID, &item.Name, &item.CertificateID, &item.CertificateName, &item.ActionType, &item.IntervalMinutes, &item.Enabled, &item.NextRunAt, &item.LastRunAt, &item.LastStatus, &item.LastError, &item.LastErrorCode, &item.TargetCount, &item.CloudCredentialID, &item.TargetIDs, &item.CreatedAt)
 	return item, err
 }
 
@@ -1196,7 +1287,7 @@ func (s *Store) ListAutomationRuns(ctx context.Context, taskID string, limit int
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT r.id, r.automation_task_id, r.certificate_id, COALESCE(r.certificate_version_id::text, ''), r.trigger_type, r.status,
-			r.total_jobs, r.succeeded_jobs, r.failed_jobs, r.started_at, r.finished_at, COALESCE(r.last_error, ''), r.created_at
+			r.total_jobs, r.succeeded_jobs, r.failed_jobs, r.started_at, r.finished_at, COALESCE(r.last_error, ''), COALESCE(r.last_error_code, ''), r.created_at
 		FROM automation_runs r
 		JOIN automation_tasks a ON a.id = r.automation_task_id
 		WHERE r.automation_task_id = $1 AND ($2 = '' OR a.owner_user_id = $2::uuid)
@@ -1210,12 +1301,27 @@ func (s *Store) ListAutomationRuns(ctx context.Context, taskID string, limit int
 	runs := make([]domain.AutomationRunSummary, 0)
 	for rows.Next() {
 		var run domain.AutomationRunSummary
-		if err := rows.Scan(&run.ID, &run.AutomationTaskID, &run.CertificateID, &run.CertificateVersionID, &run.TriggerType, &run.Status, &run.TotalJobs, &run.SucceededJobs, &run.FailedJobs, &run.StartedAt, &run.FinishedAt, &run.LastError, &run.CreatedAt); err != nil {
+		if err := rows.Scan(&run.ID, &run.AutomationTaskID, &run.CertificateID, &run.CertificateVersionID, &run.TriggerType, &run.Status, &run.TotalJobs, &run.SucceededJobs, &run.FailedJobs, &run.StartedAt, &run.FinishedAt, &run.LastError, &run.LastErrorCode, &run.CreatedAt); err != nil {
 			return nil, err
 		}
 		runs = append(runs, run)
 	}
 	return runs, rows.Err()
+}
+
+func checkRenewalMode(ctx context.Context, tx pgx.Tx, input domain.CreateAutomationTaskInput) error {
+	if !input.Enabled || input.ActionType != "renew_certificate" {
+		return nil
+	}
+	var mode string
+	if err := tx.QueryRow(ctx, `SELECT validation_mode FROM certificates WHERE id=$1 AND deleted_at IS NULL
+ AND ($2='' OR owner_user_id=$2::uuid) FOR UPDATE`, input.CertificateID, ownerID(ctx)).Scan(&mode); err != nil {
+		return err
+	}
+	if mode != "auto" {
+		return ErrManualRenewal
+	}
+	return nil
 }
 
 func (s *Store) UpdateAutomationTask(ctx context.Context, taskID string, input domain.CreateAutomationTaskInput) error {
@@ -1224,8 +1330,18 @@ func (s *Store) UpdateAutomationTask(ctx context.Context, taskID string, input d
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := checkRenewalMode(ctx, tx, input); err != nil {
+		return err
+	}
 	owner := ownerID(ctx)
-	result, err := tx.Exec(ctx, `UPDATE automation_tasks SET name = $2, certificate_id = $3, action_type = $4, interval_minutes = $5, cloud_credential_id = NULLIF($6, '')::uuid, enabled = $7, config_version = config_version + 1, updated_at = now() WHERE id = $1 AND deleted_at IS NULL AND ($8 = '' OR owner_user_id = $8::uuid)`, taskID, input.Name, input.CertificateID, input.ActionType, input.IntervalMinutes, input.CloudCredentialID, input.Enabled, owner)
+	result, err := tx.Exec(ctx, `
+		UPDATE automation_tasks
+		SET name = $2, certificate_id = $3, action_type = $4, interval_minutes = $5,
+			cloud_credential_id = NULLIF($6, '')::uuid, enabled = $7,
+			next_run_at = now() + ($5::int * interval '1 minute'),
+			lifecycle_managed = false, config_version = config_version + 1, updated_at = now()
+		WHERE id = $1 AND deleted_at IS NULL AND ($8 = '' OR owner_user_id = $8::uuid)
+	`, taskID, input.Name, input.CertificateID, input.ActionType, input.IntervalMinutes, input.CloudCredentialID, input.Enabled, owner)
 	if err != nil {
 		var databaseError *pgconn.PgError
 		if errors.As(err, &databaseError) && databaseError.Code == "23505" && (databaseError.ConstraintName == "automation_tasks_name_key" || databaseError.ConstraintName == "automation_tasks_owner_name_key") {
@@ -1248,6 +1364,11 @@ func (s *Store) UpdateAutomationTask(ctx context.Context, taskID string, input d
 		return err
 	}
 	for position, targetID := range input.DeploymentTargetIDs {
+		if input.Enabled && input.ActionType == "deploy_alb" {
+			if err := lockAvailableListener(ctx, tx, targetID); err != nil {
+				return err
+			}
+		}
 		result, err := tx.Exec(ctx, `INSERT INTO automation_task_targets (automation_task_id, deployment_target_id, position) SELECT $1, $2, $3 WHERE EXISTS (SELECT 1 FROM deployment_targets WHERE id = $2 AND status = 'active' AND deleted_at IS NULL AND ($4 = '' OR owner_user_id = $4::uuid))`, taskID, targetID, position, owner)
 		if err != nil {
 			return err
@@ -1265,24 +1386,6 @@ func (s *Store) DeleteAutomationTask(ctx context.Context, taskID string) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	rows, err := tx.Query(ctx, `SELECT deployment_target_id::text FROM automation_task_targets WHERE automation_task_id = $1`, taskID)
-	if err != nil {
-		return err
-	}
-	targetIDs := make([]string, 0)
-	for rows.Next() {
-		var targetID string
-		if err := rows.Scan(&targetID); err != nil {
-			rows.Close()
-			return err
-		}
-		targetIDs = append(targetIDs, targetID)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
 	result, err := tx.Exec(ctx, `UPDATE automation_tasks SET deleted_at = now(), enabled = false, updated_at = now() WHERE id = $1 AND deleted_at IS NULL AND ($2 = '' OR owner_user_id = $2::uuid)`, taskID, ownerID(ctx))
 	if err != nil {
 		return err
@@ -1299,26 +1402,7 @@ func (s *Store) DeleteAutomationTask(ctx context.Context, taskID string) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM automation_task_targets WHERE automation_task_id = $1`, taskID); err != nil {
 		return err
 	}
-	// Targets are implementation resources for ALB tasks. Once no live task or
-	// legacy certificate deployment references one, remove it from the active
-	// inventory so users never accumulate inaccessible orphaned targets.
-	for _, targetID := range targetIDs {
-		if _, err := tx.Exec(ctx, `
-			UPDATE deployment_targets SET deleted_at = now(), status = 'disabled', updated_at = now()
-			WHERE id = $1 AND deleted_at IS NULL
-			  AND NOT EXISTS (
-				SELECT 1 FROM automation_task_targets tt
-				JOIN automation_tasks at ON at.id = tt.automation_task_id
-				WHERE tt.deployment_target_id = $1 AND at.deleted_at IS NULL
-			  )
-			  AND NOT EXISTS (
-				SELECT 1 FROM certificate_deployments cd
-				WHERE cd.deployment_target_id = $1 AND cd.enabled
-			  )
-		`, targetID); err != nil {
-			return err
-		}
-	}
+	// Sites are independently managed and may be reused after a task is removed.
 	return tx.Commit(ctx)
 }
 
@@ -1375,6 +1459,7 @@ func (s *Store) CreateAutomationTaskWithInlineTarget(ctx context.Context, taskID
 			"load_balancer_id":  target.LoadBalancerID,
 			"listener_id":       target.ListenerID,
 			"listener_protocol": listenerProtocol,
+			"hostname":          target.Hostname,
 		})
 		if marshalErr != nil {
 			return marshalErr
@@ -1414,6 +1499,9 @@ func appendUniqueTargetID(targetIDs []string, targetID string) []string {
 }
 
 func (s *Store) createAutomationTaskTx(ctx context.Context, tx pgx.Tx, taskID string, input domain.CreateAutomationTaskInput) error {
+	if err := checkRenewalMode(ctx, tx, input); err != nil {
+		return err
+	}
 	owner := ownerID(ctx)
 	writerID := actorID(ctx)
 	result, err := tx.Exec(ctx, `
@@ -1436,6 +1524,11 @@ func (s *Store) createAutomationTaskTx(ctx context.Context, tx pgx.Tx, taskID st
 		return fmt.Errorf("at least one deployment target is required")
 	}
 	for position, targetID := range input.DeploymentTargetIDs {
+		if input.Enabled && input.ActionType == "deploy_alb" {
+			if err := lockAvailableListener(ctx, tx, targetID); err != nil {
+				return err
+			}
+		}
 		result, err := tx.Exec(ctx, `
 			INSERT INTO automation_task_targets (automation_task_id, deployment_target_id, position)
 			SELECT $1, $2, $3 WHERE EXISTS (SELECT 1 FROM deployment_targets WHERE id = $2 AND status = 'active' AND deleted_at IS NULL AND ($4 = '' OR owner_user_id = $4::uuid))
@@ -1473,10 +1566,21 @@ func (s *Store) QueueAutomationRun(ctx context.Context, taskID string) (Automati
 	}
 
 	versionID := ""
-	if task.ActionType != "renew_certificate" {
+	if task.ActionType == "renew_certificate" {
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(current_certificate_version_id::text,'') FROM certificates WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, task.CertificateID).Scan(&versionID); err != nil {
+			return AutomationRunQueueResult{}, err
+		}
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM jobs WHERE payload->>'certificate_id'=$1
+			AND kind IN ('issue','renew') AND status IN ('queued','running','waiting_user'))`, task.CertificateID).Scan(&alreadyRunning); err != nil {
+			return AutomationRunQueueResult{}, err
+		}
+		if alreadyRunning {
+			return AutomationRunQueueResult{}, ErrAutomationRunInProgress
+		}
+	} else {
 		if err := tx.QueryRow(ctx, `SELECT current_certificate_version_id::text FROM certificates WHERE id = $1 AND deleted_at IS NULL AND current_certificate_version_id IS NOT NULL`, task.CertificateID).Scan(&versionID); err != nil {
 			if err == pgx.ErrNoRows {
-				if _, updateErr := tx.Exec(ctx, `UPDATE automation_tasks SET last_status = 'skipped', last_error = 'waiting for an issued certificate', updated_at = now() WHERE id = $1`, task.ID); updateErr != nil {
+				if _, updateErr := tx.Exec(ctx, `UPDATE automation_tasks SET last_status = 'skipped', last_error = 'waiting for an issued certificate', last_error_code = 'certificate_unavailable', updated_at = now() WHERE id = $1`, task.ID); updateErr != nil {
 					return AutomationRunQueueResult{}, updateErr
 				}
 				if err := tx.Commit(ctx); err != nil {
@@ -1552,7 +1656,7 @@ func (s *Store) QueueAutomationRun(ctx context.Context, taskID string) (Automati
 	default:
 		return AutomationRunQueueResult{}, fmt.Errorf("unsupported automation action %q", task.ActionType)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE automation_tasks SET last_status = 'queued', last_error = NULL, last_run_at = now(), updated_at = now() WHERE id = $1`, task.ID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE automation_tasks SET last_status = 'queued', last_error = NULL, last_error_code = NULL, last_run_at = now(), updated_at = now() WHERE id = $1`, task.ID); err != nil {
 		return AutomationRunQueueResult{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -1562,11 +1666,20 @@ func (s *Store) QueueAutomationRun(ctx context.Context, taskID string) (Automati
 }
 
 func (s *Store) QueueDueAutomationTasks(ctx context.Context) (int, error) {
+	queued, renewalErr := s.queueDueRenewalAutomationTasks(ctx)
+	deliveryQueued, err := s.queueDueDeliveryAutomationTasks(ctx)
+	return queued + deliveryQueued, errors.Join(renewalErr, err)
+}
+
+// queueDueRenewalAutomationTasks schedules only certificates that have entered
+// their configured renewal window. Due checks outside the window still advance
+// the task clock, preventing a scheduler scan from repeatedly selecting them.
+func (s *Store) queueDueRenewalAutomationTasks(ctx context.Context) (int, error) {
 	queued := 0
 	for {
 		tx, err := s.pool.Begin(ctx)
 		if err != nil {
-			return 0, err
+			return queued, err
 		}
 
 		var taskID, certificateID, certificateVersionID string
@@ -1577,16 +1690,9 @@ func (s *Store) QueueDueAutomationTasks(ctx context.Context) (int, error) {
 			JOIN certificates c ON c.id = a.certificate_id
 			JOIN certificate_versions v ON v.id = c.current_certificate_version_id
 			WHERE a.enabled AND a.deleted_at IS NULL AND a.action_type = 'renew_certificate' AND a.next_run_at <= now()
-			  AND c.deleted_at IS NULL
-			  AND v.not_after <= now() + (c.renew_before_days * interval '1 day')
-			  AND NOT EXISTS (
-				SELECT 1 FROM jobs j
-				WHERE j.kind IN ('issue', 'renew')
-				  AND j.status IN ('queued', 'running')
-				  AND j.payload->>'certificate_id' = c.id::text
-			  )
+			  AND c.deleted_at IS NULL AND c.status NOT IN ('disabled','revoked') AND v.revoked_at IS NULL
 			ORDER BY a.next_run_at
-			FOR UPDATE OF a SKIP LOCKED
+			FOR UPDATE OF a, c SKIP LOCKED
 			LIMIT 1
 		`).Scan(&taskID, &certificateID, &certificateVersionID, &interval)
 		if err == pgx.ErrNoRows {
@@ -1595,7 +1701,39 @@ func (s *Store) QueueDueAutomationTasks(ctx context.Context) (int, error) {
 		}
 		if err != nil {
 			_ = tx.Rollback(ctx)
-			return 0, err
+			return queued, err
+		}
+
+		var inRenewalWindow, jobActive bool
+		if err := tx.QueryRow(ctx, `
+			SELECT v.not_after <= now() + (c.renew_before_days * interval '1 day'),
+				EXISTS (
+					SELECT 1 FROM jobs j
+					WHERE j.kind IN ('issue', 'renew') AND j.status IN ('queued', 'running', 'waiting_user')
+						AND j.payload->>'certificate_id' = c.id::text
+				)
+			FROM certificates c JOIN certificate_versions v ON v.id = c.current_certificate_version_id
+			WHERE c.id = $1
+		`, certificateID).Scan(&inRenewalWindow, &jobActive); err != nil {
+			_ = tx.Rollback(ctx)
+			return queued, err
+		}
+		if !inRenewalWindow || jobActive {
+			if _, err := tx.Exec(ctx, `
+				UPDATE automation_tasks
+				SET last_status = CASE WHEN $2 THEN 'queued' ELSE 'skipped' END,
+					last_error = CASE WHEN $2 THEN 'waiting for an active certificate job' ELSE NULL END,
+					last_error_code = CASE WHEN $2 THEN 'automation_run_in_progress' ELSE NULL END,
+					last_run_at = now(), next_run_at = now() + ($3 * interval '1 minute'), updated_at = now()
+				WHERE id = $1
+			`, taskID, jobActive, interval); err != nil {
+				_ = tx.Rollback(ctx)
+				return queued, err
+			}
+			if err := tx.Commit(ctx); err != nil {
+				return queued, err
+			}
+			continue
 		}
 
 		runID := id.New()
@@ -1604,28 +1742,168 @@ func (s *Store) QueueDueAutomationTasks(ctx context.Context) (int, error) {
 			VALUES ($1, $2::uuid, $3::uuid, $4::uuid, 'scheduler', 'queued', 1)
 		`, runID, taskID, certificateID, certificateVersionID); err != nil {
 			_ = tx.Rollback(ctx)
-			return 0, err
+			return queued, err
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO jobs (id, kind, status, idempotency_scope, idempotency_key, payload, automation_task_id, automation_run_id, next_run_at, attempt, max_attempts)
-			VALUES ($1, 'renew', 'queued', $2, $3, jsonb_build_object('certificate_id', $4::text, 'automation_task_id', $5::text), $5::uuid, $6::uuid, now(), 0, 5)
-		`, id.New(), taskID, "scheduler:"+taskID, "scheduler:"+id.New(), certificateID, taskID, runID); err != nil {
+			VALUES ($1, 'renew', 'queued', $2, $3, jsonb_build_object('certificate_id', $4::text, 'automation_task_id', $5::text), $5::uuid, $6::uuid, now(), 0, 6)
+		`, id.New(), taskID, "scheduler:"+runID, certificateID, taskID, runID); err != nil {
 			_ = tx.Rollback(ctx)
-			return 0, err
+			return queued, err
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE automation_tasks
-			SET last_status = 'queued', last_error = NULL, last_run_at = now(),
+			SET last_status = 'queued', last_error = NULL, last_error_code = NULL, last_run_at = now(),
 				next_run_at = now() + ($2 * interval '1 minute'), updated_at = now()
 			WHERE id = $1
 		`, taskID, interval); err != nil {
 			_ = tx.Rollback(ctx)
-			return 0, err
+			return queued, err
 		}
 		if err := tx.Commit(ctx); err != nil {
-			return 0, err
+			return queued, err
 		}
 		queued++
+	}
+	return queued, nil
+}
+
+// queueDueDeliveryAutomationTasks periodically reconciles a certificate's
+// current version with its cloud certificate asset or ALB listeners. The same
+// idempotency scope used by manual and certificate-issued runs makes duplicate
+// scheduler scans and multiple control-plane replicas safe.
+func (s *Store) queueDueDeliveryAutomationTasks(ctx context.Context) (int, error) {
+	queued := 0
+	for {
+		tx, err := s.pool.Begin(ctx)
+		if err != nil {
+			return queued, err
+		}
+		var taskID, certificateID, versionID, actionType, credentialID string
+		var interval int
+		err = tx.QueryRow(ctx, `
+			SELECT a.id, a.certificate_id, c.current_certificate_version_id::text, a.action_type,
+				COALESCE(a.cloud_credential_id::text, ''), a.interval_minutes
+			FROM automation_tasks a
+			JOIN certificates c ON c.id = a.certificate_id AND c.current_certificate_version_id IS NOT NULL
+			WHERE a.enabled AND a.deleted_at IS NULL AND a.action_type IN ('upload_ssl', 'deploy_alb')
+				AND a.next_run_at <= now() AND c.deleted_at IS NULL
+			ORDER BY a.next_run_at
+			FOR UPDATE OF a, c SKIP LOCKED
+			LIMIT 1
+		`).Scan(&taskID, &certificateID, &versionID, &actionType, &credentialID, &interval)
+		if err == pgx.ErrNoRows {
+			_ = tx.Rollback(ctx)
+			break
+		}
+		if err != nil {
+			_ = tx.Rollback(ctx)
+			return queued, err
+		}
+
+		var running bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM automation_runs WHERE automation_task_id = $1 AND status IN ('queued', 'running', 'waiting_user'))`, taskID).Scan(&running); err != nil {
+			_ = tx.Rollback(ctx)
+			return queued, err
+		}
+		if running {
+			if _, err := tx.Exec(ctx, `UPDATE automation_tasks SET last_status = 'queued', last_error = 'automation run is still in progress', last_error_code = 'automation_run_in_progress', last_run_at = now(), next_run_at = now() + ($2 * interval '1 minute'), updated_at = now() WHERE id = $1`, taskID, interval); err != nil {
+				_ = tx.Rollback(ctx)
+				return queued, err
+			}
+			if err := tx.Commit(ctx); err != nil {
+				return queued, err
+			}
+			continue
+		}
+
+		targetIDs := make([]string, 0)
+		if actionType == "deploy_alb" {
+			rows, err := tx.Query(ctx, `SELECT deployment_target_id::text FROM automation_task_targets WHERE automation_task_id = $1 AND enabled ORDER BY position`, taskID)
+			if err != nil {
+				_ = tx.Rollback(ctx)
+				return queued, err
+			}
+			for rows.Next() {
+				var targetID string
+				if err := rows.Scan(&targetID); err != nil {
+					rows.Close()
+					_ = tx.Rollback(ctx)
+					return queued, err
+				}
+				targetIDs = append(targetIDs, targetID)
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				_ = tx.Rollback(ctx)
+				return queued, err
+			}
+			rows.Close()
+			if len(targetIDs) == 0 {
+				if _, err := tx.Exec(ctx, `UPDATE automation_tasks SET last_status = 'failed', last_error = 'automation task has no enabled deployment targets', last_error_code = 'deployment_failed', last_run_at = now(), next_run_at = now() + ($2 * interval '1 minute'), updated_at = now() WHERE id = $1`, taskID, interval); err != nil {
+					_ = tx.Rollback(ctx)
+					return queued, err
+				}
+				if err := tx.Commit(ctx); err != nil {
+					return queued, err
+				}
+				continue
+			}
+		}
+
+		runID := id.New()
+		totalJobs := 1
+		if actionType == "deploy_alb" {
+			totalJobs = len(targetIDs)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO automation_runs (id, automation_task_id, certificate_id, certificate_version_id, trigger_type, status, total_jobs) VALUES ($1, $2, $3, $4, 'scheduler', 'queued', $5)`, runID, taskID, certificateID, versionID, totalJobs); err != nil {
+			_ = tx.Rollback(ctx)
+			return queued, err
+		}
+		queuedJobs := 0
+		if actionType == "upload_ssl" {
+			result, err := tx.Exec(ctx, `
+				INSERT INTO jobs (id, kind, status, idempotency_scope, idempotency_key, payload, automation_task_id, automation_run_id, next_run_at, attempt, max_attempts)
+				VALUES ($1, 'upload', 'queued', $2, $3, jsonb_build_object('certificate_id', $4::text, 'cloud_credential_id', $5::text), $7::uuid, $6::uuid, now(), 0, 5)
+				ON CONFLICT (idempotency_scope, idempotency_key) DO NOTHING
+			`, id.New(), taskID, "scheduler:"+runID, certificateID, credentialID, runID, taskID)
+			if err != nil {
+				_ = tx.Rollback(ctx)
+				return queued, err
+			}
+			queuedJobs = int(result.RowsAffected())
+		} else {
+			for _, targetID := range targetIDs {
+				result, err := tx.Exec(ctx, `
+					INSERT INTO jobs (id, kind, status, idempotency_scope, idempotency_key, payload, automation_task_id, automation_run_id, next_run_at, attempt, max_attempts)
+					VALUES ($1, 'deploy', 'queued', $2, $3, jsonb_build_object('certificate_id', $4::text, 'deployment_target_id', $5::text), $7::uuid, $6::uuid, now(), 0, 5)
+					ON CONFLICT (idempotency_scope, idempotency_key) DO NOTHING
+				`, id.New(), taskID, "scheduler:"+runID+":"+targetID, certificateID, targetID, runID, taskID)
+				if err != nil {
+					_ = tx.Rollback(ctx)
+					return queued, err
+				}
+				queuedJobs += int(result.RowsAffected())
+			}
+		}
+		if queuedJobs == 0 {
+			if _, err := tx.Exec(ctx, `DELETE FROM automation_runs WHERE id = $1`, runID); err != nil {
+				_ = tx.Rollback(ctx)
+				return queued, err
+			}
+		}
+		status, message, errorCode := "queued", "", ""
+		if queuedJobs == 0 {
+			status, message, errorCode = "skipped", "the current certificate version is already queued or synchronized", "automation_run_in_progress"
+		}
+		if _, err := tx.Exec(ctx, `UPDATE automation_tasks SET last_status = $2, last_error = NULLIF($3, ''), last_error_code = NULLIF($4, ''), last_run_at = now(), next_run_at = now() + ($5 * interval '1 minute'), updated_at = now() WHERE id = $1`, taskID, status, message, errorCode, interval); err != nil {
+			_ = tx.Rollback(ctx)
+			return queued, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return queued, err
+		}
+		queued += queuedJobs
 	}
 	return queued, nil
 }
@@ -1715,7 +1993,7 @@ func (s *Store) ConsumeManualChallenge(ctx context.Context, jobID string) error 
 func (s *Store) ListCloudCredentials(ctx context.Context) ([]domain.CloudCredentialSummary, error) {
 	owner := ownerID(ctx)
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, name, description, provider, access_key_id, credential_hint, status, last_verified_at, COALESCE(last_error, ''), created_at
+		SELECT id, name, description, provider, access_key_id, credential_hint, status, last_verified_at, COALESCE(last_error, ''), COALESCE(last_error_code, ''), created_at
 		FROM cloud_credentials
 		WHERE deleted_at IS NULL AND ($1 = '' OR owner_user_id = $1::uuid)
 		ORDER BY created_at DESC
@@ -1728,7 +2006,7 @@ func (s *Store) ListCloudCredentials(ctx context.Context) ([]domain.CloudCredent
 	credentials := make([]domain.CloudCredentialSummary, 0)
 	for rows.Next() {
 		var credential domain.CloudCredentialSummary
-		if err := rows.Scan(&credential.ID, &credential.Name, &credential.Description, &credential.Provider, &credential.AccessKeyID, &credential.CredentialHint, &credential.Status, &credential.LastVerifiedAt, &credential.LastError, &credential.CreatedAt); err != nil {
+		if err := rows.Scan(&credential.ID, &credential.Name, &credential.Description, &credential.Provider, &credential.AccessKeyID, &credential.CredentialHint, &credential.Status, &credential.LastVerifiedAt, &credential.LastError, &credential.LastErrorCode, &credential.CreatedAt); err != nil {
 			return nil, err
 		}
 		credentials = append(credentials, credential)
@@ -1771,12 +2049,12 @@ func (s *Store) CreateCloudCredential(ctx context.Context, credentialID, version
 func (s *Store) GetCloudCredential(ctx context.Context, credentialID string) (domain.CloudCredentialSummary, error) {
 	var credential domain.CloudCredentialSummary
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, name, description, provider, access_key_id, credential_hint, status, last_verified_at, COALESCE(last_error, ''), created_at
+		SELECT id, name, description, provider, access_key_id, credential_hint, status, last_verified_at, COALESCE(last_error, ''), COALESCE(last_error_code, ''), created_at
 		FROM cloud_credentials
 		WHERE id = $1 AND deleted_at IS NULL AND ($2 = '' OR owner_user_id = $2::uuid)
 	`, credentialID, ownerID(ctx)).Scan(
 		&credential.ID, &credential.Name, &credential.Description, &credential.Provider, &credential.AccessKeyID, &credential.CredentialHint,
-		&credential.Status, &credential.LastVerifiedAt, &credential.LastError, &credential.CreatedAt,
+		&credential.Status, &credential.LastVerifiedAt, &credential.LastError, &credential.LastErrorCode, &credential.CreatedAt,
 	)
 	return credential, err
 }
@@ -1795,6 +2073,7 @@ func (s *Store) RecordCloudCredentialVerification(ctx context.Context, credentia
 		END,
 			last_verified_at = now(),
 			last_error = NULLIF($3, ''),
+			last_error_code = CASE WHEN $2 THEN NULL ELSE 'cloud_credential_verification_failed' END,
 			updated_at = now()
 		WHERE id = $1 AND deleted_at IS NULL AND ($4 = '' OR owner_user_id = $4::uuid)
 		RETURNING status
@@ -1802,7 +2081,7 @@ func (s *Store) RecordCloudCredentialVerification(ctx context.Context, credentia
 	if err == nil && !valid {
 		_, _ = s.pool.Exec(ctx, `
 			UPDATE dns_accounts
-			SET status = 'invalid', last_error = 'the referenced cloud credential failed verification', updated_at = now()
+			SET status = 'invalid', last_error = 'the referenced cloud credential failed verification', last_error_code = 'cloud_credential_unavailable', updated_at = now()
 			WHERE cloud_credential_id = $1 AND deleted_at IS NULL AND ($2 = '' OR owner_user_id = $2::uuid)
 		`, credentialID, ownerID(ctx))
 	}
@@ -1811,7 +2090,7 @@ func (s *Store) RecordCloudCredentialVerification(ctx context.Context, credentia
 
 func (s *Store) SetCloudCredentialStatus(ctx context.Context, credentialID, status string) error {
 	result, err := s.pool.Exec(ctx, `
-		UPDATE cloud_credentials SET status = $2, last_error = NULL, updated_at = now()
+		UPDATE cloud_credentials SET status = $2, last_error = NULL, last_error_code = NULL, updated_at = now()
 		WHERE id = $1 AND deleted_at IS NULL AND ($3 = '' OR owner_user_id = $3::uuid)
 	`, credentialID, status, ownerID(ctx))
 	if err != nil {
@@ -1921,7 +2200,7 @@ func (s *Store) ListACMEAccounts(ctx context.Context) ([]domain.ACMEAccountSumma
 	owner := ownerID(ctx)
 	rows, err := s.pool.Query(ctx, `
 		SELECT a.id, a.name, a.directory_url, COALESCE(a.account_url, ''), a.email, a.private_key_algorithm, a.status,
-			a.last_verified_at, COALESCE(a.last_error, ''),
+			a.last_verified_at, COALESCE(a.last_error, ''), COALESCE(a.last_error_code, ''),
 			(SELECT count(*) FROM certificates c WHERE c.acme_account_id = a.id AND c.deleted_at IS NULL),
 			(SELECT count(*) FROM automation_tasks t JOIN certificates c ON c.id = t.certificate_id
 			 WHERE c.acme_account_id = a.id AND c.deleted_at IS NULL AND t.deleted_at IS NULL),
@@ -1939,7 +2218,7 @@ func (s *Store) ListACMEAccounts(ctx context.Context) ([]domain.ACMEAccountSumma
 	for rows.Next() {
 		var account domain.ACMEAccountSummary
 		if err := rows.Scan(&account.ID, &account.Name, &account.DirectoryURL, &account.AccountURL, &account.Email, &account.PrivateKeyAlgorithm, &account.Status,
-			&account.LastVerifiedAt, &account.LastError, &account.CertificateCount, &account.AutomationCount, &account.CreatedAt); err != nil {
+			&account.LastVerifiedAt, &account.LastError, &account.LastErrorCode, &account.CertificateCount, &account.AutomationCount, &account.CreatedAt); err != nil {
 			return nil, err
 		}
 		accounts = append(accounts, account)
@@ -1959,7 +2238,7 @@ func (s *Store) GetACMEAccount(ctx context.Context, accountID string) (domain.AC
 	var account domain.ACMEAccountSummary
 	err := s.pool.QueryRow(ctx, `
 		SELECT a.id, a.name, a.directory_url, COALESCE(a.account_url, ''), a.email, a.private_key_algorithm, a.status,
-			a.last_verified_at, COALESCE(a.last_error, ''),
+			a.last_verified_at, COALESCE(a.last_error, ''), COALESCE(a.last_error_code, ''),
 			(SELECT count(*) FROM certificates c WHERE c.acme_account_id = a.id AND c.deleted_at IS NULL),
 			(SELECT count(*) FROM automation_tasks t JOIN certificates c ON c.id = t.certificate_id
 			 WHERE c.acme_account_id = a.id AND c.deleted_at IS NULL AND t.deleted_at IS NULL),
@@ -1967,7 +2246,7 @@ func (s *Store) GetACMEAccount(ctx context.Context, accountID string) (domain.AC
 		FROM acme_accounts a
 		WHERE a.id = $1 AND a.deleted_at IS NULL AND ($2 = '' OR a.owner_user_id = $2::uuid)
 	`, accountID, ownerID(ctx)).Scan(&account.ID, &account.Name, &account.DirectoryURL, &account.AccountURL, &account.Email, &account.PrivateKeyAlgorithm, &account.Status,
-		&account.LastVerifiedAt, &account.LastError, &account.CertificateCount, &account.AutomationCount, &account.CreatedAt)
+		&account.LastVerifiedAt, &account.LastError, &account.LastErrorCode, &account.CertificateCount, &account.AutomationCount, &account.CreatedAt)
 	return account, err
 }
 
@@ -2011,7 +2290,9 @@ func (s *Store) LoadACMEAccountMaterial(ctx context.Context, accountID string) (
 func (s *Store) SetACMEAccountVerification(ctx context.Context, accountID, status, lastError, accountURL string) error {
 	result, err := s.pool.Exec(ctx, `
 		UPDATE acme_accounts
-		SET status = $2, last_error = $3, account_url = COALESCE(NULLIF($4, ''), account_url),
+		SET status = $2, last_error = $3,
+			last_error_code = CASE WHEN $2 = 'active' THEN NULL ELSE 'acme_account_verification_failed' END,
+			account_url = COALESCE(NULLIF($4, ''), account_url),
 			last_verified_at = CASE WHEN $2 = 'active' THEN now() ELSE last_verified_at END, updated_at = now()
 		WHERE id = $1 AND deleted_at IS NULL AND ($5 = '' OR owner_user_id = $5::uuid)
 	`, accountID, status, lastError, accountURL, ownerID(ctx))
@@ -2046,7 +2327,7 @@ func (s *Store) ListDNSAccounts(ctx context.Context) ([]domain.DNSAccountSummary
 	owner := ownerID(ctx)
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, name, description, provider, cloud_credential_id, allowed_zones, status, last_verified_at,
-			COALESCE(last_error, ''), COALESCE(verified_credential_version_id::text, ''), created_at
+			COALESCE(last_error, ''), COALESCE(last_error_code, ''), COALESCE(verified_credential_version_id::text, ''), created_at
 		FROM dns_accounts
 		WHERE deleted_at IS NULL AND ($1 = '' OR owner_user_id = $1::uuid)
 		ORDER BY created_at DESC
@@ -2059,7 +2340,7 @@ func (s *Store) ListDNSAccounts(ctx context.Context) ([]domain.DNSAccountSummary
 	accounts := make([]domain.DNSAccountSummary, 0)
 	for rows.Next() {
 		var account domain.DNSAccountSummary
-		if err := rows.Scan(&account.ID, &account.Name, &account.Description, &account.Provider, &account.CloudCredentialID, &account.AllowedZones, &account.Status, &account.LastVerifiedAt, &account.LastError, &account.VerifiedCredentialVersionID, &account.CreatedAt); err != nil {
+		if err := rows.Scan(&account.ID, &account.Name, &account.Description, &account.Provider, &account.CloudCredentialID, &account.AllowedZones, &account.Status, &account.LastVerifiedAt, &account.LastError, &account.LastErrorCode, &account.VerifiedCredentialVersionID, &account.CreatedAt); err != nil {
 			return nil, err
 		}
 		accounts = append(accounts, account)
@@ -2084,10 +2365,10 @@ func (s *Store) GetDNSAccount(ctx context.Context, accountID string) (domain.DNS
 	var account domain.DNSAccountSummary
 	err := s.pool.QueryRow(ctx, `
 		SELECT id, name, description, provider, cloud_credential_id, allowed_zones, status, last_verified_at,
-			COALESCE(last_error, ''), COALESCE(verified_credential_version_id::text, ''), created_at
+			COALESCE(last_error, ''), COALESCE(last_error_code, ''), COALESCE(verified_credential_version_id::text, ''), created_at
 		FROM dns_accounts
 		WHERE id = $1 AND deleted_at IS NULL AND ($2 = '' OR owner_user_id = $2::uuid)
-	`, accountID, ownerID(ctx)).Scan(&account.ID, &account.Name, &account.Description, &account.Provider, &account.CloudCredentialID, &account.AllowedZones, &account.Status, &account.LastVerifiedAt, &account.LastError, &account.VerifiedCredentialVersionID, &account.CreatedAt)
+	`, accountID, ownerID(ctx)).Scan(&account.ID, &account.Name, &account.Description, &account.Provider, &account.CloudCredentialID, &account.AllowedZones, &account.Status, &account.LastVerifiedAt, &account.LastError, &account.LastErrorCode, &account.VerifiedCredentialVersionID, &account.CreatedAt)
 	return account, err
 }
 
@@ -2157,6 +2438,7 @@ func (s *Store) SetDNSAccountVerification(ctx context.Context, accountID, status
 		UPDATE dns_accounts
 		SET status = $2,
 			last_error = NULLIF($3, ''),
+			last_error_code = CASE WHEN $2 = 'active' THEN NULL ELSE 'dns_account_verification_failed' END,
 			last_verified_at = now(),
 			verified_credential_version_id = CASE WHEN $2 = 'active' THEN NULLIF($4, '')::uuid ELSE verified_credential_version_id END,
 			updated_at = now()
@@ -2171,11 +2453,18 @@ func (s *Store) SetDNSAccountVerification(ctx context.Context, accountID, status
 	return nil
 }
 
+const deploymentTargetSelect = `
+	SELECT t.id, name, COALESCE(config->>'hostname',''), cloud_credential_id, config->>'region_id',
+		config->>'load_balancer_id', config->>'listener_id', config->>'listener_protocol', status, created_at,
+		EXISTS (SELECT 1 FROM certificate_site_links l JOIN deployment_targets linked ON linked.id=l.deployment_target_id
+			WHERE linked.config->>'listener_id'=t.config->>'listener_id' AND linked.deleted_at IS NULL)
+	 ,COALESCE(h.certificate_id::text,''),COALESCE(h.certificate_name,''),COALESCE(h.auto_deploy,false),
+ h.not_after,h.installed_until,COALESCE(h.sync_status,''),COALESCE(h.verification,''),h.checked_at,h.deployed_at,COALESCE(h.error_code,'')
+ FROM deployment_targets t LEFT JOIN site_health h ON h.deployment_target_id=t.id AND h.owner_user_id=t.owner_user_id `
+
 func (s *Store) ListDeploymentTargets(ctx context.Context) ([]domain.DeploymentTargetSummary, error) {
 	owner := ownerID(ctx)
-	rows, err := s.pool.Query(ctx, `
-		SELECT id, name, cloud_credential_id, config->>'region_id', config->>'load_balancer_id', config->>'listener_id', config->>'listener_protocol', status, created_at
-		FROM deployment_targets WHERE deleted_at IS NULL AND ($1 = '' OR owner_user_id = $1::uuid) ORDER BY created_at DESC
+	rows, err := s.pool.Query(ctx, deploymentTargetSelect+` WHERE deleted_at IS NULL AND ($1 = '' OR t.owner_user_id = $1::uuid) ORDER BY created_at DESC
 	`, owner)
 	if err != nil {
 		return nil, err
@@ -2184,7 +2473,7 @@ func (s *Store) ListDeploymentTargets(ctx context.Context) ([]domain.DeploymentT
 	items := make([]domain.DeploymentTargetSummary, 0)
 	for rows.Next() {
 		var item domain.DeploymentTargetSummary
-		if err := rows.Scan(&item.ID, &item.Name, &item.CloudCredentialID, &item.RegionID, &item.LoadBalancerID, &item.ListenerID, &item.ListenerProtocol, &item.Status, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.Name, &item.Hostname, &item.CloudCredentialID, &item.RegionID, &item.LoadBalancerID, &item.ListenerID, &item.ListenerProtocol, &item.Status, &item.CreatedAt, &item.ListenerBound, &item.CertificateID, &item.CertificateName, &item.AutoDeploy, &item.NotAfter, &item.InstalledUntil, &item.SyncStatus, &item.Verification, &item.CheckedAt, &item.DeployedAt, &item.ErrorCode); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -2194,19 +2483,45 @@ func (s *Store) ListDeploymentTargets(ctx context.Context) ([]domain.DeploymentT
 
 func (s *Store) GetDeploymentTarget(ctx context.Context, targetID string) (domain.DeploymentTargetSummary, error) {
 	var item domain.DeploymentTargetSummary
-	err := s.pool.QueryRow(ctx, `
-		SELECT id, name, cloud_credential_id, config->>'region_id', config->>'load_balancer_id', config->>'listener_id', config->>'listener_protocol', status, created_at
-		FROM deployment_targets WHERE id = $1 AND deleted_at IS NULL AND ($2 = '' OR owner_user_id = $2::uuid)
-	`, targetID, ownerID(ctx)).Scan(&item.ID, &item.Name, &item.CloudCredentialID, &item.RegionID, &item.LoadBalancerID, &item.ListenerID, &item.ListenerProtocol, &item.Status, &item.CreatedAt)
+	err := s.pool.QueryRow(ctx, deploymentTargetSelect+` WHERE id = $1 AND deleted_at IS NULL AND ($2 = '' OR t.owner_user_id = $2::uuid)
+	`, targetID, ownerID(ctx)).Scan(&item.ID, &item.Name, &item.Hostname, &item.CloudCredentialID, &item.RegionID, &item.LoadBalancerID, &item.ListenerID, &item.ListenerProtocol, &item.Status, &item.CreatedAt, &item.ListenerBound, &item.CertificateID, &item.CertificateName, &item.AutoDeploy, &item.NotAfter, &item.InstalledUntil, &item.SyncStatus, &item.Verification, &item.CheckedAt, &item.DeployedAt, &item.ErrorCode)
 	return item, err
 }
 
 func (s *Store) UpdateDeploymentTarget(ctx context.Context, targetID string, input domain.CreateDeploymentTargetInput, listenerProtocol string) error {
-	config, err := json.Marshal(map[string]string{"region_id": input.RegionID, "load_balancer_id": input.LoadBalancerID, "listener_id": input.ListenerID, "listener_protocol": listenerProtocol})
+	config, err := json.Marshal(map[string]string{"hostname": input.Hostname, "region_id": input.RegionID, "load_balancer_id": input.LoadBalancerID, "listener_id": input.ListenerID, "listener_protocol": listenerProtocol})
 	if err != nil {
 		return err
 	}
-	result, err := s.pool.Exec(ctx, `
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var changed bool
+	if err := tx.QueryRow(ctx, `SELECT cloud_credential_id<>$3 OR config->>'region_id'<>$4
+		OR config->>'load_balancer_id'<>$5 OR config->>'listener_id'<>$6
+		FROM deployment_targets WHERE id=$1 AND deleted_at IS NULL AND ($2='' OR owner_user_id=$2::uuid)
+		FOR UPDATE`, targetID, ownerID(ctx), input.CloudCredentialID, input.RegionID, input.LoadBalancerID, input.ListenerID).Scan(&changed); err != nil {
+		return err
+	}
+	if changed {
+		var linked bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM certificate_site_links WHERE deployment_target_id=$1)`, targetID).Scan(&linked); err != nil {
+			return err
+		}
+		if linked {
+			return ErrSiteUnavailable
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM site_deployment_results WHERE target_id=$1`, targetID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE certificate_deployments SET last_deployed_version_id=NULL, last_deployed_at=NULL,
+			last_deployed_fingerprint=NULL,remote_certificate_id=NULL WHERE deployment_target_id=$1`, targetID); err != nil {
+			return err
+		}
+	}
+	result, err := tx.Exec(ctx, `
 		UPDATE deployment_targets SET name = $2, cloud_credential_id = $3, config = $4::jsonb, config_version = config_version + 1, updated_at = now()
 		WHERE id = $1 AND deleted_at IS NULL AND ($5 = '' OR owner_user_id = $5::uuid)
 	`, targetID, input.Name, input.CloudCredentialID, config, ownerID(ctx))
@@ -2216,7 +2531,7 @@ func (s *Store) UpdateDeploymentTarget(ctx context.Context, targetID string, inp
 	if result.RowsAffected() == 0 {
 		return pgx.ErrNoRows
 	}
-	return nil
+	return tx.Commit(ctx)
 }
 
 func (s *Store) DeleteDeploymentTarget(ctx context.Context, targetID string) error {
@@ -2238,7 +2553,7 @@ func (s *Store) DeleteDeploymentTarget(ctx context.Context, targetID string) err
 }
 
 func (s *Store) CreateDeploymentTarget(ctx context.Context, targetID string, input domain.CreateDeploymentTargetInput, listenerProtocol string) error {
-	config, err := json.Marshal(map[string]string{"region_id": input.RegionID, "load_balancer_id": input.LoadBalancerID, "listener_id": input.ListenerID, "listener_protocol": listenerProtocol})
+	config, err := json.Marshal(map[string]string{"hostname": input.Hostname, "region_id": input.RegionID, "load_balancer_id": input.LoadBalancerID, "listener_id": input.ListenerID, "listener_protocol": listenerProtocol})
 	if err != nil {
 		return err
 	}
@@ -2259,7 +2574,7 @@ func (s *Store) CreateDeploymentTarget(ctx context.Context, targetID string, inp
 func (s *Store) ListCertificateDeployments(ctx context.Context) ([]domain.CertificateDeploymentSummary, error) {
 	owner := ownerID(ctx)
 	rows, err := s.pool.Query(ctx, `
-		SELECT d.id, d.certificate_id, d.deployment_target_id, t.name, d.auto_deploy, d.enabled, d.last_deployed_at, COALESCE(d.last_error, '')
+		SELECT d.id, d.certificate_id, d.deployment_target_id, t.name, d.auto_deploy, d.enabled, d.last_deployed_at, COALESCE(d.last_error, ''), COALESCE(d.last_error_code, '')
 		FROM certificate_deployments d JOIN deployment_targets t ON t.id = d.deployment_target_id
 		WHERE ($1 = '' OR d.owner_user_id = $1::uuid)
 		ORDER BY d.created_at DESC
@@ -2271,7 +2586,7 @@ func (s *Store) ListCertificateDeployments(ctx context.Context) ([]domain.Certif
 	items := make([]domain.CertificateDeploymentSummary, 0)
 	for rows.Next() {
 		var item domain.CertificateDeploymentSummary
-		if err := rows.Scan(&item.ID, &item.CertificateID, &item.TargetID, &item.TargetName, &item.AutoDeploy, &item.Enabled, &item.LastDeployedAt, &item.LastError); err != nil {
+		if err := rows.Scan(&item.ID, &item.CertificateID, &item.TargetID, &item.TargetName, &item.AutoDeploy, &item.Enabled, &item.LastDeployedAt, &item.LastError, &item.LastErrorCode); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -2280,7 +2595,15 @@ func (s *Store) ListCertificateDeployments(ctx context.Context) ([]domain.Certif
 }
 
 func (s *Store) CreateCertificateDeployment(ctx context.Context, deploymentID string, input domain.CreateCertificateDeploymentInput) error {
-	result, err := s.pool.Exec(ctx, `
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockAvailableListener(ctx, tx, input.TargetID); err != nil {
+		return err
+	}
+	result, err := tx.Exec(ctx, `
 		INSERT INTO certificate_deployments (id, certificate_id, deployment_target_id, auto_deploy, enabled, owner_user_id)
 		SELECT $1, $2, $3, $4, true, NULLIF($5, '')::uuid
 		WHERE EXISTS (SELECT 1 FROM certificates WHERE id = $2 AND deleted_at IS NULL AND ($5 = '' OR owner_user_id = $5::uuid))
@@ -2292,7 +2615,7 @@ func (s *Store) CreateCertificateDeployment(ctx context.Context, deploymentID st
 	if result.RowsAffected() == 0 {
 		return fmt.Errorf("certificate or deployment target is unavailable")
 	}
-	return nil
+	return tx.Commit(ctx)
 }
 
 func (s *Store) QueueDeployment(ctx context.Context, deploymentID string) error {
@@ -2311,7 +2634,7 @@ func (s *Store) QueueDeployment(ctx context.Context, deploymentID string) error 
 func (s *Store) queueDeployment(ctx context.Context, certificateID, targetID, versionID string) error {
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO jobs (id, kind, status, idempotency_scope, idempotency_key, payload, next_run_at, attempt, max_attempts)
-		VALUES ($1, 'deploy', 'queued', $2, $3, jsonb_build_object('certificate_id', $4::text, 'deployment_target_id', $5::text), now(), 0, 5)
+		VALUES ($1, 'deploy', 'queued', $2, $3, jsonb_build_object('certificate_id', $4::text, 'deployment_target_id', $5::text, 'certificate_version_id', $3::text), now(), 0, 5)
 		ON CONFLICT (idempotency_scope, idempotency_key) DO NOTHING
 	`, id.New(), targetID, versionID, certificateID, targetID)
 	return err
@@ -2320,22 +2643,26 @@ func (s *Store) queueDeployment(ctx context.Context, certificateID, targetID, ve
 func (s *Store) LoadDeploymentConfiguration(ctx context.Context, taskID, certificateID, targetID string) (DeploymentConfiguration, error) {
 	var config DeploymentConfiguration
 	err := s.pool.QueryRow(ctx, `
-		SELECT c.id, t.id, t.name, t.config->>'region_id', t.config->>'load_balancer_id', t.config->>'listener_id', COALESCE(asset.remote_certificate_id, att.remote_certificate_id, d.remote_certificate_id, ''), COALESCE(asset.certificate_version_id::text, att.last_uploaded_version_id::text, d.last_deployed_version_id::text, ''),
+		SELECT c.id, t.id, t.name, COALESCE(t.config->>'hostname',''), t.config->>'listener_protocol', t.config->>'region_id', t.config->>'load_balancer_id', t.config->>'listener_id', COALESCE(asset.remote_certificate_id, att.remote_certificate_id, d.remote_certificate_id, ''), COALESCE(asset.certificate_version_id::text, att.last_uploaded_version_id::text, d.last_deployed_version_id::text, ''),
 			v.id, v.certificate_ciphertext, v.private_key_ciphertext, v.chain_ciphertext,
-			cc.id, cc.provider, ccv.id, ccv.credentials_ciphertext, cc.status
+            cc.id, cc.provider, ccv.id, ccv.credentials_ciphertext, cc.status,
+            v.revoked_at IS NOT NULL OR v.not_after<=now() OR v.not_before>now() OR c.status IN ('disabled','revoked'),
+			EXISTS (SELECT 1 FROM certificate_site_links link JOIN deployment_targets other ON other.id=link.deployment_target_id
+				WHERE link.certificate_id<>c.id AND other.deleted_at IS NULL AND other.config->>'listener_id'=t.config->>'listener_id')
 		FROM certificates c
 		JOIN certificate_versions v ON v.id = c.current_certificate_version_id
 		JOIN deployment_targets t ON t.id = $3 AND t.status = 'active' AND t.deleted_at IS NULL
 		JOIN cloud_credentials cc ON cc.id = t.cloud_credential_id AND cc.deleted_at IS NULL
 		JOIN cloud_credential_versions ccv ON ccv.id = cc.current_version_id AND ccv.retired_at IS NULL
 		LEFT JOIN automation_tasks a ON a.id = NULLIF($1, '')::uuid AND a.action_type = 'deploy_alb' AND a.enabled AND a.deleted_at IS NULL
-		LEFT JOIN automation_task_targets att ON att.automation_task_id = a.id AND att.deployment_target_id = t.id AND att.enabled
+		LEFT JOIN automation_task_targets att ON att.automation_task_id = a.id AND att.deployment_target_id = t.id AND att.enabled AND a.certificate_id=c.id
 		LEFT JOIN certificate_deployments d ON d.certificate_id = c.id AND d.deployment_target_id = t.id
 		LEFT JOIN certificate_cloud_assets asset ON asset.certificate_version_id = v.id AND asset.cloud_credential_id = cc.id
 		WHERE c.id = $2 AND c.deleted_at IS NULL
-	`, taskID, certificateID, targetID).Scan(&config.CertificateID, &config.TargetID, &config.TargetName, &config.RegionID, &config.LoadBalancerID, &config.ListenerID, &config.RemoteCertificateID, &config.LastUploadedVersionID,
+          AND (($1 = '' AND d.enabled) OR att.automation_task_id IS NOT NULL)
+    `, taskID, certificateID, targetID).Scan(&config.CertificateID, &config.TargetID, &config.TargetName, &config.Hostname, &config.Protocol, &config.RegionID, &config.LoadBalancerID, &config.ListenerID, &config.RemoteCertificateID, &config.LastUploadedVersionID,
 		&config.CertificateVersionID, &config.CertificateCiphertext, &config.PrivateKeyCiphertext, &config.ChainCiphertext,
-		&config.CloudCredential.ID, &config.CloudCredential.Provider, &config.CloudCredential.VersionID, &config.CloudCredential.CredentialsCiphertext, &config.CloudCredential.Status)
+		&config.CloudCredential.ID, &config.CloudCredential.Provider, &config.CloudCredential.VersionID, &config.CloudCredential.CredentialsCiphertext, &config.CloudCredential.Status, &config.VersionInvalid, &config.ListenerConflict)
 	return config, err
 }
 
@@ -2395,44 +2722,58 @@ func (s *Store) MarkCertificateCloudAsset(ctx context.Context, certificateID, ve
 // session scoped so it remains held while the caller performs the external
 // provider upload, including across multiple CertFlow worker processes.
 func (s *Store) WithCertificateCloudAssetLock(ctx context.Context, versionID, credentialID string, action func(context.Context) error) error {
+	return s.withResourceLock(ctx, versionID, credentialID, action)
+}
+
+func (s *Store) WithListenerLock(ctx context.Context, listenerID string, action func(context.Context) error) error {
+	return s.withResourceLock(ctx, "listener", listenerID, action)
+}
+
+func (s *Store) withResourceLock(ctx context.Context, scope, key string, action func(context.Context) error) error {
 	conn, err := s.pool.Acquire(ctx)
 	if err != nil {
 		return err
 	}
 	defer conn.Release()
 
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtext($1), hashtext($2))`, versionID, credentialID); err != nil {
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtext($1), hashtext($2))`, scope, key); err != nil {
 		return err
 	}
 	defer func() {
-		_, _ = conn.Exec(context.Background(), `SELECT pg_advisory_unlock(hashtext($1), hashtext($2))`, versionID, credentialID)
+		_, _ = conn.Exec(context.Background(), `SELECT pg_advisory_unlock(hashtext($1), hashtext($2))`, scope, key)
 	}()
 	return action(ctx)
 }
 
 func (s *Store) MarkAutomationUploadSucceeded(ctx context.Context, taskID, versionID, remoteCertificateID string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE automation_tasks SET remote_certificate_id = $2, last_uploaded_version_id = $3, last_status = 'succeeded', last_error = NULL, updated_at = now() WHERE id = $1`, taskID, remoteCertificateID, versionID)
+	_, err := s.pool.Exec(ctx, `UPDATE automation_tasks SET remote_certificate_id = $2, last_uploaded_version_id = $3, last_status = 'succeeded', last_error = NULL, last_error_code = NULL, updated_at = now() WHERE id = $1`, taskID, remoteCertificateID, versionID)
 	return err
 }
 
-func (s *Store) MarkDeploymentSucceeded(ctx context.Context, certificateID, targetID, versionID, remoteCertificateID string) error {
+func (s *Store) MarkDeploymentSucceeded(ctx context.Context, config DeploymentConfiguration, remoteCertificateID, verification string) error {
 	_, err := s.pool.Exec(ctx, `
-		UPDATE certificate_deployments SET last_deployed_fingerprint = v.sha256_fingerprint, last_deployed_version_id = v.id, remote_certificate_id = $4, last_deployed_at = now(), last_error = NULL, updated_at = now()
-		FROM certificate_versions v
-		WHERE certificate_deployments.certificate_id = $1 AND certificate_deployments.deployment_target_id = $2 AND v.id = $3
-	`, certificateID, targetID, versionID, remoteCertificateID)
+        WITH result AS (
+        INSERT INTO site_deployment_results(target_id,certificate_version_id,hostname,verification,checked_at)
+        VALUES ($2,$3,$5,$6,CASE WHEN $6='unconfigured' THEN NULL ELSE now() END)
+        ON CONFLICT(target_id) DO UPDATE SET certificate_version_id=EXCLUDED.certificate_version_id,
+        hostname=EXCLUDED.hostname, verification=EXCLUDED.verification, checked_at=EXCLUDED.checked_at, deployed_at=now()
+        )
+        UPDATE certificate_deployments SET last_deployed_fingerprint = v.sha256_fingerprint, last_deployed_version_id = v.id, remote_certificate_id = $4, last_deployed_at = now(), last_error = NULL, last_error_code = NULL, updated_at = now()
+        FROM certificate_versions v
+        WHERE certificate_deployments.certificate_id = $1 AND certificate_deployments.deployment_target_id = $2 AND v.id = $3
+    `, config.CertificateID, config.TargetID, config.CertificateVersionID, remoteCertificateID, config.Hostname, verification)
 	return err
 }
 
 func (s *Store) MarkDeploymentFailed(ctx context.Context, certificateID, targetID, message string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE certificate_deployments SET last_error = $3, updated_at = now() WHERE certificate_id = $1 AND deployment_target_id = $2`, certificateID, targetID, truncateError(message))
+	_, err := s.pool.Exec(ctx, `UPDATE certificate_deployments SET last_error = $3, last_error_code = 'deployment_failed', updated_at = now() WHERE certificate_id = $1 AND deployment_target_id = $2`, certificateID, targetID, truncateError(message))
 	return err
 }
 
 func (s *Store) LoadIssueConfiguration(ctx context.Context, certificateID string) (IssueConfiguration, error) {
 	var configuration IssueConfiguration
 	err := s.pool.QueryRow(ctx, `
-		SELECT c.id, c.key_algorithm, c.validation_mode,
+		SELECT c.id, COALESCE(c.current_certificate_version_id::text,''), c.key_algorithm, c.validation_mode,
 			aa.id, aa.directory_url, aa.email, COALESCE(aa.account_url, ''), aa.private_key_ciphertext, aa.status,
 			COALESCE(da.id::text, ''), COALESCE(da.provider, ''), COALESCE(da.allowed_zones, '{}'), COALESCE(da.status, ''), COALESCE(da.verified_credential_version_id::text, ''),
 			COALESCE(ccv.id::text, ''), COALESCE(ccv.credentials_ciphertext, ''::bytea), COALESCE(cc.status, '')
@@ -2443,7 +2784,7 @@ func (s *Store) LoadIssueConfiguration(ctx context.Context, certificateID string
 		LEFT JOIN cloud_credential_versions ccv ON ccv.id = cc.current_version_id AND ccv.retired_at IS NULL
 		WHERE c.id = $1 AND c.deleted_at IS NULL AND ($2 = '' OR c.owner_user_id = $2::uuid)
 	`, certificateID, ownerID(ctx)).Scan(
-		&configuration.CertificateID, &configuration.KeyAlgorithm, &configuration.ValidationMode,
+		&configuration.CertificateID, &configuration.CurrentVersionID, &configuration.KeyAlgorithm, &configuration.ValidationMode,
 		&configuration.ACMEAccount.ID, &configuration.ACMEAccount.DirectoryURL, &configuration.ACMEAccount.Email, &configuration.ACMEAccount.AccountURL, &configuration.ACMEAccount.PrivateKeyCiphertext, &configuration.ACMEAccount.Status,
 		&configuration.DNSAccount.ID, &configuration.DNSAccount.Provider, &configuration.DNSAccount.AllowedZones, &configuration.DNSAccount.Status, &configuration.DNSAccount.VerifiedCredentialVersionID,
 		&configuration.CloudCredential.VersionID, &configuration.CloudCredential.CredentialsCiphertext, &configuration.CloudCredential.Status,
@@ -2498,13 +2839,25 @@ func (s *Store) SaveCertificateVersion(ctx context.Context, material Certificate
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE certificates
-		SET current_certificate_version_id = $2, status = 'issued', last_issued_at = now(), last_error = NULL,
+		SET current_certificate_version_id = $2, status = 'issued', last_issued_at = now(), last_error = NULL, last_error_code = NULL,
 			version = version + 1, updated_at = now()
 		WHERE id = $1 AND deleted_at IS NULL
 	`, material.CertificateID, material.ID); err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, `SELECT deployment_target_id FROM certificate_deployments WHERE certificate_id = $1 AND enabled AND auto_deploy`, material.CertificateID)
+	if err := queueVersionDelivery(ctx, tx, material.CertificateID, material.ID, material.ID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func queueVersionDelivery(ctx context.Context, tx pgx.Tx, certID, versionID, key string) error {
+	rows, err := tx.Query(ctx, `SELECT d.deployment_target_id FROM certificate_deployments d
+        WHERE d.certificate_id = $1 AND d.enabled AND d.auto_deploy
+        AND NOT EXISTS (
+            SELECT 1 FROM certificate_site_links l WHERE l.certificate_id=d.certificate_id
+              AND l.deployment_target_id=d.deployment_target_id AND l.task_id IS NOT NULL
+        )`, certID)
 	if err != nil {
 		return err
 	}
@@ -2525,9 +2878,9 @@ func (s *Store) SaveCertificateVersion(ctx context.Context, material Certificate
 	for _, targetID := range targetIDs {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO jobs (id, kind, status, idempotency_scope, idempotency_key, payload, next_run_at, attempt, max_attempts)
-			VALUES ($1, 'deploy', 'queued', $2, $3, jsonb_build_object('certificate_id', $4::text, 'deployment_target_id', $2::text), now(), 0, 5)
+			VALUES ($1, 'deploy', 'queued', $2, $3, jsonb_build_object('certificate_id', $4::text, 'deployment_target_id', $2::text, 'certificate_version_id', $5::text), now(), 0, 5)
 			ON CONFLICT (idempotency_scope, idempotency_key) DO NOTHING
-		`, id.New(), targetID, material.ID, material.CertificateID); err != nil {
+		`, id.New(), targetID, key, certID, versionID); err != nil {
 			return err
 		}
 	}
@@ -2539,7 +2892,7 @@ func (s *Store) SaveCertificateVersion(ctx context.Context, material Certificate
 		LEFT JOIN automation_task_targets att ON att.automation_task_id = a.id AND att.enabled
 		WHERE a.certificate_id = $1 AND a.action_type IN ('upload_ssl', 'deploy_alb') AND a.enabled AND a.deleted_at IS NULL
 		ORDER BY a.id, att.position
-	`, material.CertificateID)
+	`, certID)
 	if err != nil {
 		return err
 	}
@@ -2582,7 +2935,7 @@ func (s *Store) SaveCertificateVersion(ctx context.Context, material Certificate
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO automation_runs (id, automation_task_id, certificate_id, certificate_version_id, trigger_type, status, total_jobs)
 			VALUES ($1, $2, $3, $4, 'certificate_issued', 'queued', $5)
-		`, runID, task.id, material.CertificateID, material.ID, totalJobs); err != nil {
+		`, runID, task.id, certID, versionID, totalJobs); err != nil {
 			return err
 		}
 		queuedJobs := 0
@@ -2591,7 +2944,7 @@ func (s *Store) SaveCertificateVersion(ctx context.Context, material Certificate
 				INSERT INTO jobs (id, kind, status, idempotency_scope, idempotency_key, payload, automation_task_id, automation_run_id, next_run_at, attempt, max_attempts)
 				VALUES ($1, 'upload', 'queued', $2, $3, jsonb_build_object('certificate_id', $4::text, 'cloud_credential_id', $5::text), $7::uuid, $6::uuid, now(), 0, 5)
 				ON CONFLICT (idempotency_scope, idempotency_key) DO NOTHING
-			`, id.New(), task.id, material.ID, material.CertificateID, task.credentialID, runID, task.id)
+			`, id.New(), task.id, key, certID, task.credentialID, runID, task.id)
 			if err != nil {
 				return err
 			}
@@ -2602,7 +2955,7 @@ func (s *Store) SaveCertificateVersion(ctx context.Context, material Certificate
 					INSERT INTO jobs (id, kind, status, idempotency_scope, idempotency_key, payload, automation_task_id, automation_run_id, next_run_at, attempt, max_attempts)
 					VALUES ($1, 'deploy', 'queued', $2, $3, jsonb_build_object('certificate_id', $4::text, 'deployment_target_id', $5::text), $7::uuid, $6::uuid, now(), 0, 5)
 					ON CONFLICT (idempotency_scope, idempotency_key) DO NOTHING
-				`, id.New(), task.id, material.ID+":"+targetID, material.CertificateID, targetID, runID, task.id)
+				`, id.New(), task.id, key+":"+targetID, certID, targetID, runID, task.id)
 				if err != nil {
 					return err
 				}
@@ -2618,11 +2971,11 @@ func (s *Store) SaveCertificateVersion(ctx context.Context, material Certificate
 		if _, err := tx.Exec(ctx, `UPDATE automation_runs SET total_jobs = $2, updated_at = now() WHERE id = $1`, runID, queuedJobs); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE automation_tasks SET last_status = 'queued', last_error = NULL, last_run_at = now(), updated_at = now() WHERE id = $1`, task.id); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE automation_tasks SET last_status = 'queued', last_error = NULL, last_error_code = NULL, last_run_at = now(), updated_at = now() WHERE id = $1`, task.id); err != nil {
 			return err
 		}
 	}
-	return tx.Commit(ctx)
+	return nil
 }
 
 // QueueDueRenewals creates at most one queued or running renewal per current
@@ -2776,7 +3129,7 @@ func (s *Store) RecoverExpiredJobs(ctx context.Context, retryDelay time.Duration
 						WHEN $2::text = 'renew' AND current_certificate_version_id IS NOT NULL THEN 'issued'
 							ELSE status
 						END,
-						last_error = 'worker lease expired before the task completed', updated_at = now()
+						last_error = 'worker lease expired before the task completed', last_error_code = 'worker_lease_expired', updated_at = now()
 					WHERE id = $1 AND deleted_at IS NULL
 				`, item.certificateID, item.kind); err != nil {
 					return 0, err
@@ -2840,8 +3193,9 @@ func (s *Store) ClaimJob(ctx context.Context, workerID string, leaseDuration tim
 		FROM next_job
 		WHERE j.id = next_job.id
 		RETURNING j.id, j.kind, j.payload, j.attempt, j.max_attempts,
-			COALESCE(j.payload->>'certificate_id', ''), COALESCE(j.payload->>'deployment_target_id', ''), COALESCE(j.automation_task_id::text, j.payload->>'automation_task_id', ''), COALESCE(j.automation_run_id::text, '')
-	`, workerID, intervalLiteral(leaseDuration)).Scan(&job.ID, &job.Kind, &job.Payload, &job.Attempt, &job.MaxAttempts, &job.CertificateID, &job.DeploymentTargetID, &job.AutomationTaskID, &job.AutomationRunID)
+			COALESCE(j.payload->>'certificate_id', ''), COALESCE(j.payload->>'deployment_target_id', ''), COALESCE(j.automation_task_id::text, j.payload->>'automation_task_id', ''), COALESCE(j.automation_run_id::text, ''),
+            COALESCE(j.payload->>'certificate_version_id',(SELECT certificate_version_id::text FROM automation_runs WHERE id=j.automation_run_id),'')
+    `, workerID, intervalLiteral(leaseDuration)).Scan(&job.ID, &job.Kind, &job.Payload, &job.Attempt, &job.MaxAttempts, &job.CertificateID, &job.DeploymentTargetID, &job.AutomationTaskID, &job.AutomationRunID, &job.CertificateVersionID)
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			return nil, nil
@@ -2869,7 +3223,8 @@ func (s *Store) ClaimJob(ctx context.Context, workerID string, leaseDuration tim
 		if _, err := tx.Exec(ctx, `
 			UPDATE certificates SET status = $2, updated_at = now()
 			WHERE id = $1 AND deleted_at IS NULL
-		`, job.CertificateID, status); err != nil {
+			  AND ($3 = '' OR current_certificate_version_id::text=$3)
+		`, job.CertificateID, status, job.CertificateVersionID); err != nil {
 			return nil, err
 		}
 	}
@@ -2950,10 +3305,15 @@ func (s *Store) CompleteJob(ctx context.Context, job ClaimedJob, workerID string
 // refreshAutomationRun derives the batch state from its durable child jobs so
 // a successful target can never hide a failure from another target.
 func refreshAutomationRun(ctx context.Context, tx pgx.Tx, runID string) error {
-	var taskID, lastError string
+	var taskID, lastError, lastErrorCode string
 	var total, succeeded, failed, active, waiting int
 	if err := tx.QueryRow(ctx, `
 		SELECT r.automation_task_id::text, COALESCE((
+			SELECT e.error_code FROM workflow_executions e
+			JOIN jobs failed_job ON failed_job.id = e.job_id
+			WHERE failed_job.automation_run_id = r.id AND failed_job.status = 'failed' AND e.status = 'failed'
+			ORDER BY e.finished_at DESC NULLS LAST LIMIT 1
+		), ''), COALESCE((
 			SELECT e.error_message FROM workflow_executions e
 			JOIN jobs failed_job ON failed_job.id = e.job_id
 			WHERE failed_job.automation_run_id = r.id AND failed_job.status = 'failed' AND e.status = 'failed'
@@ -2968,7 +3328,7 @@ func refreshAutomationRun(ctx context.Context, tx pgx.Tx, runID string) error {
 		LEFT JOIN jobs j ON j.automation_run_id = r.id
 		WHERE r.id = $1
 		GROUP BY r.id, r.automation_task_id
-	`, runID).Scan(&taskID, &lastError, &total, &succeeded, &failed, &active, &waiting); err != nil {
+	`, runID).Scan(&taskID, &lastErrorCode, &lastError, &total, &succeeded, &failed, &active, &waiting); err != nil {
 		return err
 	}
 	status := "queued"
@@ -2988,9 +3348,10 @@ func refreshAutomationRun(ctx context.Context, tx pgx.Tx, runID string) error {
 	if _, err := tx.Exec(ctx, `
 		UPDATE automation_runs
 		SET status = $2, total_jobs = $3, succeeded_jobs = $4, failed_jobs = $5,
-			last_error = NULLIF($6, ''), finished_at = CASE WHEN $7 THEN now() ELSE NULL END, updated_at = now()
+			last_error = NULLIF($6, ''), last_error_code = NULLIF($7, ''),
+			finished_at = CASE WHEN $8 THEN now() ELSE NULL END, updated_at = now()
 		WHERE id = $1
-	`, runID, status, total, succeeded, failed, truncateError(lastError), finished); err != nil {
+	`, runID, status, total, succeeded, failed, truncateError(lastError), lastErrorCode, finished); err != nil {
 		return err
 	}
 	taskStatus := status
@@ -3000,7 +3361,14 @@ func refreshAutomationRun(ctx context.Context, tx pgx.Tx, runID string) error {
 	if status == "queued" || status == "running" {
 		taskStatus = "queued"
 	}
-	_, err := tx.Exec(ctx, `UPDATE automation_tasks SET last_status = $2, last_error = CASE WHEN $2 = 'failed' THEN NULLIF($3, '') ELSE NULL END, updated_at = now() WHERE id = $1`, taskID, taskStatus, truncateError(lastError))
+	_, err := tx.Exec(ctx, `
+		UPDATE automation_tasks
+		SET last_status = $2,
+			last_error = CASE WHEN $2 = 'failed' THEN NULLIF($3, '') ELSE NULL END,
+			last_error_code = CASE WHEN $2 = 'failed' THEN 'execution_failed' ELSE NULL END,
+			updated_at = now()
+		WHERE id = $1
+	`, taskID, taskStatus, truncateError(lastError))
 	return err
 }
 
@@ -3037,7 +3405,7 @@ func (s *Store) FailJob(ctx context.Context, job ClaimedJob, workerID string, fa
 			return false, err
 		}
 	} else if job.AutomationTaskID != "" {
-		if _, err := tx.Exec(ctx, `UPDATE automation_tasks SET last_status = 'failed', last_error = $2, updated_at = now() WHERE id = $1`, job.AutomationTaskID, truncateError(failure.Message)); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE automation_tasks SET last_status = 'failed', last_error = $2, last_error_code = $3, updated_at = now() WHERE id = $1`, job.AutomationTaskID, truncateError(failure.Message), failure.Code); err != nil {
 			return false, err
 		}
 	}
@@ -3047,21 +3415,18 @@ func (s *Store) FailJob(ctx context.Context, job ClaimedJob, workerID string, fa
 		if _, err := tx.Exec(ctx, `
 			UPDATE certificates
 			SET status = CASE
-					WHEN $3::boolean AND $4::text = 'issue' THEN 'failed'
-					WHEN $3::boolean AND $4::text = 'renew' AND current_certificate_version_id IS NOT NULL THEN 'issued'
+					WHEN $4::boolean AND $5::text = 'issue' THEN 'failed'
+					WHEN $4::boolean AND $5::text = 'renew' AND current_certificate_version_id IS NOT NULL THEN 'issued'
 					ELSE status
 				END,
-				last_error = $2, updated_at = now()
+				last_error = $2, last_error_code = $3, updated_at = now()
 			WHERE id = $1 AND deleted_at IS NULL
-		`, job.CertificateID, truncateError(failure.Message), terminal, job.Kind); err != nil {
+		`, job.CertificateID, truncateError(failure.Message), failure.Code, terminal, job.Kind); err != nil {
 			return false, err
 		}
 	}
 	if retryDelay == nil && job.CertificateID != "" {
-		eventType := "certificate.issue.failed"
-		if job.Kind == "renew" {
-			eventType = "certificate.renew.failed"
-		}
+		eventType := "certificate." + job.Kind + ".failed"
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO outbox_events (id, event_type, aggregate_type, aggregate_id, payload)
 			VALUES ($1, $2, 'certificate', $3, jsonb_build_object('job_id', $4::text, 'execution_id', $5::text, 'error_code', $6::text))

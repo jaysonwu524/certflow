@@ -25,6 +25,7 @@ import { useLocale } from "@/components/providers/locale-provider";
 import { ResourcePagination } from "@/components/ui/resource-pagination";
 import { ResourceEmptyState } from "@/components/ui/resource-empty-state";
 import { TableActions } from "@/components/ui/table-actions";
+import { translateErrorCode } from "@/lib/error-message";
 
 type DNSAccountDraft = {
   name: string;
@@ -45,7 +46,7 @@ export function DNSAccountManager({
   unavailable?: boolean;
 }) {
   const router = useRouter();
-  const { t } = useLocale();
+  const { t,locale } = useLocale();
   const [formTarget, setFormTarget] = useState<DNSAccount | "create" | null>(null);
   const [detailsTarget, setDetailsTarget] = useState<DNSAccount | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DNSAccount | null>(null);
@@ -130,7 +131,7 @@ export function DNSAccountManager({
     } catch (cause) {
       setError(
         cause instanceof ApiError && cause.status === 409
-          ? deleteImpactMessage(cause)
+          ? deleteImpactMessage(cause,locale)
           : cause instanceof Error
             ? cause.message
             : t("dns.deleteFailed"),
@@ -222,8 +223,8 @@ export function DNSAccountManager({
                       {account.lastError ? <span className="table-error">{account.lastError}</span> : null}
                     </div>
                   </Table.Cell>
-                  <Table.Cell>{account.lastVerifiedAt ? formatDateTime(account.lastVerifiedAt) : t("dns.notVerified")}</Table.Cell>
-                  <Table.Cell>{formatDate(account.createdAt)}</Table.Cell>
+                  <Table.Cell>{account.lastVerifiedAt ? formatDateTime(account.lastVerifiedAt,locale) : t("dns.notVerified")}</Table.Cell>
+                  <Table.Cell>{formatDate(account.createdAt,locale)}</Table.Cell>
                   <Table.Cell>
                     <TableActions
                       actions={[
@@ -258,7 +259,7 @@ export function DNSAccountManager({
         <ResourceEmptyState
           icon={Cable}
           title={t("dns.empty")}
-          description="配置并验证 DNS 账户后，可自动创建 ACME 域名验证记录。"
+          description={locale==="en"?"Verify a DNS account to automate ACME domain validation.":"配置并验证 DNS 账户后，可自动创建 ACME 域名验证记录。"}
           primaryAction={{ label: t("dns.create"), icon: Plus, onPress: openCreate }}
         />
       ) : null}
@@ -266,8 +267,8 @@ export function DNSAccountManager({
         <ResourceEmptyState
           icon={Search}
           title={t("common.noResults")}
-          description="试试调整名称、Zone 或云凭证关键词。"
-          primaryAction={{ label: "清除搜索", onPress: () => { setQuery(""); setPage(1); } }}
+          description={locale==="en"?"Try a different name, zone or credential.":"试试调整名称、Zone 或云凭证关键词。"}
+          primaryAction={{ label: locale==="en"?"Clear search":"清除搜索", onPress: () => { setQuery(""); setPage(1); } }}
           variant="filtered"
         />
       ) : null}
@@ -319,7 +320,7 @@ function DNSAccountFormModal({
   onSubmit: (draft: DNSAccountDraft) => void;
 }) {
   const editing = Boolean(account);
-  const { t } = useLocale();
+  const { t,locale } = useLocale();
   const [credentialId, setCredentialId] = useState(account?.cloudCredentialId ?? "");
   const [zones, setZones] = useState<DNSZoneOption[]>([]);
   const [selectedZones, setSelectedZones] = useState<string[]>(account?.allowedZones ?? []);
@@ -495,7 +496,7 @@ function DNSAccountFormModal({
                       <>
                         <span className="field-help">
                           {t("dns.zoneHint")} · {formatMessage(t("dns.selectedCount"), { count: selectedZones.length })}
-                          {zonesFetchedAt ? ` · ${formatDateTime(zonesFetchedAt)}` : ""}
+                          {zonesFetchedAt ? ` · ${formatDateTime(zonesFetchedAt,locale)}` : ""}
                         </span>
                         {hasZoneOverlap ? <span className="field-help zone-warning">{t("dns.zoneOverlap")}</span> : null}
                       </>
@@ -583,7 +584,7 @@ function DNSAccountDetailsModal({
   cloudCredential?: CloudCredential;
   onClose: () => void;
 }) {
-  const { t } = useLocale();
+  const { t,locale } = useLocale();
   return (
     <Modal isOpen={Boolean(account)} onOpenChange={(open) => !open && onClose()}>
       <Modal.Backdrop>
@@ -621,19 +622,19 @@ function DNSAccountDetailsModal({
                       <Label>{t("dns.allowedZones")}</Label>
                       <TextArea rows={3} />
                     </TextField>
-                    <TextField className="w-full" value={statusLabel(account.status)} isReadOnly>
+                    <TextField className="w-full" value={statusLabel(account.status,locale)} isReadOnly>
                       <Label>{t("common.status")}</Label>
                       <Input />
                     </TextField>
                     <TextField
                       className="w-full"
-                      value={account.lastVerifiedAt ? formatDateTime(account.lastVerifiedAt) : t("dns.notVerified")}
+                      value={account.lastVerifiedAt ? formatDateTime(account.lastVerifiedAt,locale) : t("dns.notVerified")}
                       isReadOnly
                     >
                       <Label>{t("dns.lastVerified")}</Label>
                       <Input />
                     </TextField>
-                    <TextField className="w-full" value={formatDate(account.createdAt)} isReadOnly>
+                    <TextField className="w-full" value={formatDate(account.createdAt,locale)} isReadOnly>
                       <Label>{t("common.createdAt")}</Label>
                       <Input />
                     </TextField>
@@ -641,12 +642,12 @@ function DNSAccountDetailsModal({
                       <Label>{t("common.description")}</Label>
                       <Input />
                     </TextField>
-                    <TextField className="w-full" value={account.lastError || "-"} isReadOnly>
+                    <TextField className="w-full" value={account.lastError ? translateErrorCode(account.lastErrorCode, account.lastError, t) : "-"} isReadOnly>
                       <Label>{t("dns.lastError")}</Label>
                       <Input />
                     </TextField>
                     <TextField className="w-full" value={account.verifiedCredentialVersionId || "-"} isReadOnly>
-                      <Label>已验证凭证版本</Label>
+                      <Label>{locale==="en"?"Verified credential version":"已验证凭证版本"}</Label>
                       <Input />
                     </TextField>
                   </div>
@@ -665,7 +666,8 @@ function DNSAccountDetailsModal({
   );
 }
 
-function statusLabel(status: string) {
+function statusLabel(status: string,locale:string) {
+ if(locale==="en") return {active:"Active",disabled:"Disabled",invalid:"Verification failed"}[status]??status;
   return { active: "正常", disabled: "已禁用", invalid: "验证失败" }[status] ?? status;
 }
 
@@ -673,8 +675,9 @@ function formatMessage(template: string, values: Record<string, string | number>
   return Object.entries(values).reduce((message, [key, value]) => message.replaceAll(`{${key}}`, String(value)), template);
 }
 
-function deleteImpactMessage(error: ApiError) {
+function deleteImpactMessage(error: ApiError,locale:string) {
   const count = typeof error.details.referenceCount === "number" ? error.details.referenceCount : undefined;
   if (count === undefined) return error.message;
+  if(locale==="en")return `${error.message} (references: ${count})`;
   return `${error.message}（当前有 ${count} 项关联引用）`;
 }
