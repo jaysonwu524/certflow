@@ -39,14 +39,15 @@ import (
 )
 
 type Server struct {
-	store       *store.Store
-	box         *cryptobox.Box
-	sessionTTL  time.Duration
-	sessionIdle time.Duration
-	realtime    *realtimeHub
-	metrics     *observability.Metrics
-	streamCtx   context.Context
-	stopStreams context.CancelFunc
+	panelTransport http.RoundTripper
+	store          *store.Store
+	box            *cryptobox.Box
+	sessionTTL     time.Duration
+	sessionIdle    time.Duration
+	realtime       *realtimeHub
+	metrics        *observability.Metrics
+	streamCtx      context.Context
+	stopStreams    context.CancelFunc
 }
 
 type notificationReadRequest struct {
@@ -170,6 +171,9 @@ func (s *Server) Router() http.Handler {
 		api.Delete("/automations/{automationID}", s.deleteAutomation)
 		api.Post("/automations/{automationID}/run", s.runAutomation)
 		api.Get("/workspace", s.workspace)
+		api.Get("/panels", s.listPanels)
+		api.Post("/panels", s.panelAction)
+		api.Post("/panels/{panelID}", s.panelAction)
 		api.Get("/edges", s.listEdges)
 		api.Post("/edges", s.edgeAction)
 		api.Get("/takeovers", s.takeoverPlans)

@@ -266,9 +266,13 @@ func safeWebhookDialContext(ctx context.Context, network, address string) (net.C
 	if err != nil || port != "443" {
 		return nil, errors.New("webhook connection must use HTTPS port 443")
 	}
+	return dialPublic(ctx, network, hostname, port)
+}
+
+func dialPublic(ctx context.Context, network, hostname, port string) (net.Conn, error) {
 	addresses, err := net.DefaultResolver.LookupIPAddr(ctx, hostname)
 	if err != nil {
-		return nil, fmt.Errorf("resolve webhook hostname: %w", err)
+		return nil, fmt.Errorf("resolve hostname: %w", err)
 	}
 	dialer := &net.Dialer{Timeout: 8 * time.Second}
 	var lastErr error

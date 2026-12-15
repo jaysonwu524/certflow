@@ -60,3 +60,17 @@ POST /api/v1/edges accepts one action.
 - `cancel` takes a plan `id`. Stops future work and releases the reservation without restoring or deleting a cloud certificate. A busy worker returns 409. Stop a plan in review before previewing a replacement.
 
 The worker persists the desired CAS ID before issuing the product-specific update. After a lost response it only reads back the binding. Unresolved updates require review. OSS replacements pass the observed `PreviousCertId` and set `Force` to false. OSS requires `Force` for the first installation. CDN, DCDN and initial OSS installations can race with changes between the last read and write. CertFlow does not manage DNS or remove mappings.
+
+### 1Panel v2 read-only inventory
+
+GET /api/v1/panels returns `panels` scoped to the current user, including for administrators. Each entry contains `id`, `name`, `origin`, `revision`, `checked`, `attempted`, `failedStep` and a `snapshot` with `sites` and `certificates`. GET never contacts 1Panel. The snapshot contains selected metadata only. Website references on certificates identify shared bindings by ID. An absent expiry or renewal setting is unknown.
+
+POST /api/v1/panels accepts `action` set to `create`, `name`, an HTTPS `origin` and `apiKey`. A successful complete read creates a connection and returns its `id`. Origins are unique per owner. The first adapter reads the local node only.
+
+POST /api/v1/panels/{id} requires the latest `revision` and one action.
+
+- `refresh` reads websites, certificate metadata and site domains. On failure it advances the revision and records the failed step and attempt time, retaining the last complete snapshot and its timestamp. Reload the list after an error.
+- `rotate` requires a replacement `apiKey`. Only a successful read replaces the stored key and snapshot. The origin is immutable.
+- `remove` deletes the local connection and inventory and returns 204. No panel resources are changed.
+
+Successful refresh and rotation return the connection ID. Duplicate, unavailable or stale connections return 409. Input or panel read errors return 422 with a stable code. No panel response bodies, API keys or private keys are returned.
