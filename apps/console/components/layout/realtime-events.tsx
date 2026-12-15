@@ -89,6 +89,12 @@ export function RealtimeEvents() {
       // Cursor persistence only improves reconnect replay and is optional.
     }
     const source = new EventSource(`/api/events${cursor ? `?after=${encodeURIComponent(cursor)}` : ""}`);
+    let disconnected = false;
+    source.onerror = () => { disconnected = true; };
+    source.onopen = () => {
+      if (disconnected && pathname.startsWith("/workspace")) router.refresh();
+      disconnected = false;
+    };
     const update = (message: MessageEvent<string>) => {
       let event: RealtimeEvent;
       try {

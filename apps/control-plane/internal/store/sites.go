@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/regenbio/certflow/apps/control-plane/internal/domain"
@@ -83,14 +84,24 @@ func lockAvailableListener(ctx context.Context, tx pgx.Tx, targetID string) erro
 	return nil
 }
 
-func bindSite(ctx context.Context, tx pgx.Tx, certID, targetID string) error {
+func bindSite(ctx context.Context, tx pgx.Tx, certID, targetID string, auto bool) error {
 	if err := lockAvailableListener(ctx, tx, targetID); err != nil {
 		return err
 	}
-	result, err := tx.Exec(ctx, `INSERT INTO certificate_deployments(id,certificate_id,deployment_target_id,owner_user_id)
-		VALUES ($1,$2,$3,$4)
-		ON CONFLICT (certificate_id,deployment_target_id) DO UPDATE SET enabled=true, auto_deploy=true, updated_at=now()
-		WHERE certificate_deployments.owner_user_id=EXCLUDED.owner_user_id`, id.New(), certID, targetID, actorID(ctx))
+	var host string
+	var domains []string
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(config->>'hostname',''),
+ ARRAY(SELECT domain FROM certificate_domains WHERE certificate_id=$1)
+ FROM deployment_targets WHERE id=$2`, certID, targetID).Scan(&host, &domains); err != nil {
+		return err
+	}
+	if host != "" && !coversSite(domains, host) {
+		return ErrSiteUnavailable
+	}
+	result, err := tx.Exec(ctx, `INSERT INTO certificate_deployments(id,certificate_id,deployment_target_id,owner_user_id,auto_deploy)
+		VALUES ($1,$2,$3,$4,$5)
+		ON CONFLICT (certificate_id,deployment_target_id) DO UPDATE SET enabled=true, auto_deploy=EXCLUDED.auto_deploy, updated_at=now()
+		WHERE certificate_deployments.owner_user_id=EXCLUDED.owner_user_id`, id.New(), certID, targetID, actorID(ctx), auto)
 	if err != nil {
 		return err
 	}
@@ -101,6 +112,22 @@ func bindSite(ctx context.Context, tx pgx.Tx, certID, targetID string) error {
 }
 
 func (s *Store) ChangeLifecycle(ctx context.Context, certID, action, targetID string) error {
+	return s.ChangeLifecycleWithWindow(ctx, certID, action, targetID, nil)
+}
+
+func coversSite(domains []string, hostname string) bool {
+	host := strings.ToLower(strings.TrimSuffix(hostname, "."))
+	_, parent, hasParent := strings.Cut(host, ".")
+	for _, domain := range domains {
+		name := strings.ToLower(strings.TrimSuffix(domain, "."))
+		if name == host || (hasParent && name == "*."+parent) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Store) ChangeLifecycleWithWindow(ctx context.Context, certID, action, targetID string, days *int) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -116,10 +143,15 @@ func (s *Store) ChangeLifecycle(ctx context.Context, certID, action, targetID st
 		if mode != "auto" && action == "enable" {
 			return ErrManualRenewal
 		}
+		if days != nil && action == "enable" {
+			if _, err = tx.Exec(ctx, "UPDATE certificates SET renew_before_days=$2, updated_at=now() WHERE id=$1", certID, *days); err != nil {
+				return err
+			}
+		}
 		if err = s.setRenewal(ctx, tx, certID, name, action == "enable"); err != nil {
 			return err
 		}
-	case "attach", "detach", "sync":
+	case "attach", "attach_manual", "detach", "sync", "pause", "resume":
 		if targetID == "" {
 			return ErrSiteUnavailable
 		}
@@ -131,12 +163,35 @@ func (s *Store) ChangeLifecycle(ctx context.Context, certID, action, targetID st
 		if busy {
 			return ErrAutomationRunInProgress
 		}
-		if action == "attach" {
-			if err = bindSite(ctx, tx, certID, targetID); err != nil {
+		if action == "pause" || action == "resume" {
+			stmt := `INSERT INTO site_sync_pauses(certificate_id,deployment_target_id)
+ SELECT DISTINCT certificate_id,deployment_target_id FROM certificate_site_links
+ WHERE certificate_id=$1 AND deployment_target_id=$2 AND owner_user_id=$3 AND auto_deploy ON CONFLICT DO NOTHING`
+			if action == "resume" {
+				stmt = `DELETE FROM site_sync_pauses p WHERE p.certificate_id=$1 AND p.deployment_target_id=$2 AND EXISTS(
+ SELECT 1 FROM certificate_site_links l WHERE l.certificate_id=$1 AND l.deployment_target_id=$2 AND l.owner_user_id=$3)`
+			}
+			result, err := tx.Exec(ctx, stmt, certID, targetID, actorID(ctx))
+			if err != nil {
+				return err
+			}
+			if result.RowsAffected() != 1 {
+				return ErrSiteUnavailable
+			}
+			return tx.Commit(ctx)
+		}
+		if action == "attach" || action == "attach_manual" {
+			if err = bindSite(ctx, tx, certID, targetID, action == "attach"); err != nil {
 				return err
 			}
 		}
+		if action == "attach_manual" {
+			return tx.Commit(ctx)
+		}
 		if action == "detach" {
+			if _, err = tx.Exec(ctx, "DELETE FROM site_sync_pauses WHERE certificate_id=$1 AND deployment_target_id=$2", certID, targetID); err != nil {
+				return err
+			}
 			if _, err = tx.Exec(ctx, `UPDATE certificate_deployments SET enabled=false,updated_at=now() WHERE certificate_id=$1 AND deployment_target_id=$2 AND owner_user_id=$3`, certID, targetID, actorID(ctx)); err != nil {
 				return err
 			}
@@ -157,7 +212,7 @@ func (s *Store) ChangeLifecycle(ctx context.Context, certID, action, targetID st
 		} else if versionID != "" {
 			result, err := tx.Exec(ctx, `INSERT INTO jobs(id,kind,status,idempotency_scope,idempotency_key,payload,automation_task_id,next_run_at)
  SELECT $1::uuid,'deploy','queued',$2,'sync:'||$1::text,jsonb_build_object('certificate_id',$3::text,'deployment_target_id',$2::text,'certificate_version_id',$4::text),task_id,now()
- FROM certificate_site_links WHERE certificate_id=$3::uuid AND deployment_target_id=$2::uuid AND owner_user_id=$5 ORDER BY task_id NULLS FIRST LIMIT 1`, id.New(), targetID, certID, versionID, actorID(ctx))
+ FROM certificate_site_links WHERE certificate_id=$3::uuid AND deployment_target_id=$2::uuid AND owner_user_id=$5 AND NOT EXISTS(SELECT 1 FROM site_sync_pauses WHERE certificate_id=$3::uuid AND deployment_target_id=$2::uuid) ORDER BY task_id NULLS FIRST LIMIT 1`, id.New(), targetID, certID, versionID, actorID(ctx))
 			if err != nil {
 				return err
 			}

@@ -9,3 +9,9 @@
 Authenticated read-only snapshot of the certificate workspace. Uses the certificate list's owner scope, including `scope=mine` for administrators. Search `q` matches literal substrings in certificate names, domains, linked site names and hostnames. Counts are computed after search and before `filter=all|attention|expiring`. Expiring means still valid and expiring within 30 days. Attention includes failures, expired or revoked certificates, pending manual DNS and failed site checks.
 
 Pages start at 1 with 20 certificates per page. A matching `selected` certificate ID takes precedence over `page`. The response contains `asOf`, `page`, `pageSize`, `counts` and `data`. Each row includes current validity, renewal window, next scheduled check and deduplicated site results with policy source. Missing dates are null. No cloud APIs or jobs are invoked.
+
+### Workspace changes
+
+- POST /api/v1/certificates accepts optional `requestId` and `manualTargetIds`. Repeating the same request for one owner returns the original ID. Reusing its key with different inputs returns 409. Manual sites remain linked without automatic delivery. Each configured site hostname must match a SAN.
+- POST /api/v1/certificates/{certificateID}/lifecycle accepts `pause`, `resume` and `attach_manual` with `targetId`. A pause keeps the binding and suppresses scheduled and new-version delivery for that site across policy sources. Active deployments must finish before pausing. Resuming restores the previous policy without a forced upload. Use `enable` with optional `renewBeforeDays` from 1 to 90 to adjust renewal independently.
+- GET /api/v1/workspace/activity supports `certificateId`, `targetId`, `jobId` and `scope=mine`. It returns up to 100 recent jobs with the latest attempt, retry time and incident recovery status. No job payloads or secret material are returned.

@@ -112,6 +112,9 @@ func localizedErrorMessage(locale, code, fallback string) string {
 // Chinese rendering even when a new backend code is introduced.
 var chineseErrorMessages = map[string]string{
 	"rollback_unavailable":                      "上一版本已失效、域名不匹配或当前版本已变更，请刷新后检查证书。",
+	"certificate_name_exists":                   "证书名称已被使用，请更换名称",
+	"request_conflict":                          "申请已提交，参数发生变化，请重新核对",
+	"no_active_targets":                         "所有网站均已暂停或不可用",
 	"site_unavailable":                          "网站不可用或监听器已绑定证书，请检查网站配置或先解除原绑定",
 	"manual_renewal":                            "手动 DNS 无法自动续期，请先配置自动 DNS",
 	"invalid_site_hostname":                     "请填写 HTTPS 443 监听器对应的具体域名，或留空跳过验证",

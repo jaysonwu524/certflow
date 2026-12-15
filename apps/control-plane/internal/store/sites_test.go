@@ -39,12 +39,27 @@ func TestCertificateLifecycle(t *testing.T) {
 		check(s.CreateDeploymentTarget(ctx, site, domain.CreateDeploymentTargetInput{Name: site, CloudCredentialID: cloud, ListenerID: site, Hostname: "example.org"}, "HTTPS"))
 	}
 	input := domain.CreateCertificateInput{Name: "example.org", Domains: []string{"example.org"}, AcmeAccountID: account, DefaultDNSAccountID: dns, KeyAlgorithm: "ecdsa_p256", RenewBeforeDays: 30, ValidationMode: "auto", AutoRenew: true, DeploymentTargetIDs: []string{sites[0], id.New()}}
+	input.RequestID = id.New()
 	if _, err = s.CreateCertificate(ctx, input); !errors.Is(err, ErrSiteUnavailable) {
 		t.Fatalf("invalid target: %v", err)
 	}
 	input.DeploymentTargetIDs = sites
-	cert, err := s.CreateCertificate(ctx, input)
-	check(err)
+	// The failed bind must release the key. Racing retries must share one order.
+	type submitted struct {
+		id  string
+		err error
+	}
+	results := make(chan submitted, 2)
+	for range 2 {
+		go func() { cert, err := s.CreateCertificate(ctx, input); results <- submitted{cert, err} }()
+	}
+	first, second := <-results, <-results
+	check(first.err)
+	check(second.err)
+	cert := first.id
+	if cert == "" || cert != second.id {
+		t.Fatal("concurrent submission created different orders")
+	}
 	relations, err := s.GetCertificateRelations(ctx, cert)
 	check(err)
 	if len(relations.Automations) != 1 || len(relations.Deployments) != 2 {
@@ -185,6 +200,39 @@ func TestCertificateLifecycle(t *testing.T) {
 		t.Fatalf("incorrect legacy task: %+v", delivery)
 	}
 	complete(delivery)
+	// Older installations may contain both direct and scheduled links to the same site.
+	exec("INSERT INTO automation_task_targets(automation_task_id,deployment_target_id,position) VALUES($1,$2,2)", legacy, sites[1])
+	check(s.ChangeLifecycle(ctx, cert, "pause", sites[1]))
+	exec("UPDATE automation_tasks SET next_run_at=now() WHERE id=$1", legacy)
+	n, err = s.queueDueDeliveryAutomationTasks(ctx)
+	check(err)
+	if n != 1 {
+		t.Fatalf("paused site stopped its sibling: %d", n)
+	}
+	sibling := claim("deploy")
+	if sibling.DeploymentTargetID != sites[0] {
+		t.Fatal("queued paused site")
+	}
+	if !errors.Is(s.ChangeLifecycle(ctx, cert, "pause", sites[0]), ErrAutomationRunInProgress) {
+		t.Fatal("paused during deployment")
+	}
+	complete(sibling)
+	if n, err := s.QueuedJobCount(ctx); err != nil || n != 0 {
+		t.Fatalf("extra jobs: %d %v", n, err)
+	}
+	check(s.ChangeLifecycle(ctx, cert, "resume", sites[1]))
+	_, err = s.QueueAutomationRun(ctx, legacy)
+	check(err)
+	seen := map[string]bool{}
+	for range sites {
+		job := claim("deploy")
+		seen[job.DeploymentTargetID] = true
+		complete(job)
+	}
+	if len(seen) != 2 {
+		t.Fatal("restored task did not deliver both sites")
+	}
+	exec("DELETE FROM automation_task_targets WHERE automation_task_id=$1 AND deployment_target_id=$2", legacy, sites[1])
 	check(s.ChangeLifecycle(ctx, cert, "detach", sites[0]))
 	scan(1)
 	exec("UPDATE jobs SET status='waiting_user' WHERE kind='renew' AND status='queued'")
@@ -196,6 +244,16 @@ func TestCertificateLifecycle(t *testing.T) {
 	delay := time.Minute
 	_, err = s.FailJob(ctx, *retry, "test-worker", JobFailure{Code: "timeout", Message: "test"}, &delay)
 	check(err)
+	activity, err := s.WorkspaceActivity(ctx, cert, "", "")
+	check(err)
+	if len(activity) == 0 || activity[0].Status != "retry" {
+		t.Fatalf("missing retry: %+v", activity)
+	}
+	foreign, err := s.WorkspaceActivity(WithActor(ctx, Actor{ID: id.New(), Role: "user"}), cert, "", activity[0].ID)
+	check(err)
+	if len(foreign) != 0 {
+		t.Fatal("foreign job exposed")
+	}
 	check(s.ChangeLifecycle(ctx, cert, "disable", ""))
 	current, err := s.GetCertificate(ctx, cert)
 	check(err)
@@ -306,5 +364,13 @@ func TestMigrateV100Sites(t *testing.T) {
 	}
 	if err := s.ChangeLifecycle(other, cert, "detach", auto); err == nil {
 		t.Fatal("different owner detached site")
+	}
+}
+
+func TestSiteCoverage(t *testing.T) {
+	for host, want := range map[string]bool{"example.org": false, "api.EXAMPLE.org.": true, "x.api.example.org": false, "other.org": false} {
+		if coversSite([]string{"*.example.org"}, host) != want {
+			t.Errorf("unexpected coverage for %s", host)
+		}
 	}
 }

@@ -1122,24 +1122,33 @@ func (s *Store) CreateCertificate(ctx context.Context, input domain.CreateCertif
 	certificateID := id.New()
 	jobID := id.New()
 	now := time.Now().UTC()
-	owner := ownerID(ctx)
-	writerID := actorID(ctx)
+	owner := actorID(ctx)
 
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if input.RequestID != "" {
+		prior, err := reserveRequest(ctx, tx, input, certificateID)
+		if err != nil || prior != "" {
+			return prior, err
+		}
+	}
 	if err := validateCertificateReferences(ctx, tx, input, owner); err != nil {
 		return "", err
 	}
 
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO certificates (id, name, acme_account_id, default_dns_account_id, key_algorithm, challenge_type, renew_enabled, renew_before_days, validation_mode, status, owner_user_id, created_at, updated_at)
-		SELECT $1, $2, NULLIF($3, '')::uuid, NULLIF($4, '')::uuid, $5, 'dns_01', false, $6, $7, 'pending', NULLIF($8, '')::uuid, $10, $10
-		WHERE ($9 = '' OR EXISTS (SELECT 1 FROM acme_accounts WHERE id = NULLIF($3, '')::uuid AND owner_user_id = $9::uuid))
-		  AND ($9 = '' OR $4 = '' OR EXISTS (SELECT 1 FROM dns_accounts WHERE id = NULLIF($4, '')::uuid AND owner_user_id = $9::uuid))
-	`, certificateID, input.Name, input.AcmeAccountID, input.DefaultDNSAccountID, input.KeyAlgorithm, input.RenewBeforeDays, input.ValidationMode, writerID, owner, now); err != nil {
+		SELECT $1, $2, NULLIF($3, '')::uuid, NULLIF($4, '')::uuid, $5, 'dns_01', false, $6, $7, 'pending', NULLIF($8, '')::uuid, $9, $9
+		WHERE ($8 = '' OR EXISTS (SELECT 1 FROM acme_accounts WHERE id = NULLIF($3, '')::uuid AND owner_user_id = $8::uuid))
+		  AND ($8 = '' OR $4 = '' OR EXISTS (SELECT 1 FROM dns_accounts WHERE id = NULLIF($4, '')::uuid AND owner_user_id = $8::uuid))
+	`, certificateID, input.Name, input.AcmeAccountID, input.DefaultDNSAccountID, input.KeyAlgorithm, input.RenewBeforeDays, input.ValidationMode, owner, now); err != nil {
+		var dbErr *pgconn.PgError
+		if errors.As(err, &dbErr) && dbErr.Code == "23505" && dbErr.ConstraintName == "certificates_name_key" {
+			return "", ErrCertificateNameExists
+		}
 		return "", err
 	}
 
@@ -1158,11 +1167,16 @@ func (s *Store) CreateCertificate(ctx context.Context, input domain.CreateCertif
 		}
 	}
 	for _, targetID := range input.DeploymentTargetIDs {
-		if err := bindSite(ctx, tx, certificateID, targetID); err != nil {
+		if err := bindSite(ctx, tx, certificateID, targetID, true); err != nil {
 			return "", err
 		}
 	}
 
+	for _, targetID := range input.ManualTargetIDs {
+		if err := bindSite(ctx, tx, certificateID, targetID, false); err != nil {
+			return "", err
+		}
+	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO jobs (id, kind, status, idempotency_scope, idempotency_key, payload, next_run_at, attempt, max_attempts, created_at, updated_at)
 		VALUES ($1, 'issue', 'queued', $2, 'initial-issue', jsonb_build_object('certificate_id', $2::text), $3, 0, 5, $3, $3)
@@ -1578,7 +1592,7 @@ func (s *Store) QueueAutomationRun(ctx context.Context, taskID string) (Automati
 			return AutomationRunQueueResult{}, ErrAutomationRunInProgress
 		}
 	} else {
-		if err := tx.QueryRow(ctx, `SELECT current_certificate_version_id::text FROM certificates WHERE id = $1 AND deleted_at IS NULL AND current_certificate_version_id IS NOT NULL`, task.CertificateID).Scan(&versionID); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT current_certificate_version_id::text FROM certificates WHERE id = $1 AND deleted_at IS NULL AND current_certificate_version_id IS NOT NULL FOR SHARE`, task.CertificateID).Scan(&versionID); err != nil {
 			if err == pgx.ErrNoRows {
 				if _, updateErr := tx.Exec(ctx, `UPDATE automation_tasks SET last_status = 'skipped', last_error = 'waiting for an issued certificate', last_error_code = 'certificate_unavailable', updated_at = now() WHERE id = $1`, task.ID); updateErr != nil {
 					return AutomationRunQueueResult{}, updateErr
@@ -1594,7 +1608,9 @@ func (s *Store) QueueAutomationRun(ctx context.Context, taskID string) (Automati
 
 	targetIDs := make([]string, 0)
 	if task.ActionType == "deploy_alb" {
-		rows, err := tx.Query(ctx, `SELECT deployment_target_id::text FROM automation_task_targets WHERE automation_task_id = $1 AND enabled ORDER BY position`, task.ID)
+		rows, err := tx.Query(ctx, `SELECT t.deployment_target_id::text FROM automation_task_targets t
+ JOIN certificate_site_links l ON l.task_id=t.automation_task_id AND l.deployment_target_id=t.deployment_target_id
+ WHERE t.automation_task_id = $1 AND l.auto_deploy ORDER BY t.position`, task.ID)
 		if err != nil {
 			return AutomationRunQueueResult{}, err
 		}
@@ -1612,7 +1628,7 @@ func (s *Store) QueueAutomationRun(ctx context.Context, taskID string) (Automati
 		}
 		rows.Close()
 		if len(targetIDs) == 0 {
-			return AutomationRunQueueResult{}, fmt.Errorf("automation task has no enabled deployment targets")
+			return AutomationRunQueueResult{}, ErrSiteUnavailable
 		}
 	}
 
@@ -1788,6 +1804,7 @@ func (s *Store) queueDueDeliveryAutomationTasks(ctx context.Context) (int, error
 			JOIN certificates c ON c.id = a.certificate_id AND c.current_certificate_version_id IS NOT NULL
 			WHERE a.enabled AND a.deleted_at IS NULL AND a.action_type IN ('upload_ssl', 'deploy_alb')
 				AND a.next_run_at <= now() AND c.deleted_at IS NULL
+ AND (a.action_type<>'deploy_alb' OR EXISTS(SELECT 1 FROM certificate_site_links l WHERE l.task_id=a.id AND l.auto_deploy))
 			ORDER BY a.next_run_at
 			FOR UPDATE OF a, c SKIP LOCKED
 			LIMIT 1
@@ -1819,7 +1836,9 @@ func (s *Store) queueDueDeliveryAutomationTasks(ctx context.Context) (int, error
 
 		targetIDs := make([]string, 0)
 		if actionType == "deploy_alb" {
-			rows, err := tx.Query(ctx, `SELECT deployment_target_id::text FROM automation_task_targets WHERE automation_task_id = $1 AND enabled ORDER BY position`, taskID)
+			rows, err := tx.Query(ctx, `SELECT t.deployment_target_id::text FROM automation_task_targets t
+ JOIN certificate_site_links l ON l.task_id=t.automation_task_id AND l.deployment_target_id=t.deployment_target_id
+ WHERE t.automation_task_id = $1 AND l.auto_deploy ORDER BY t.position`, taskID)
 			if err != nil {
 				_ = tx.Rollback(ctx)
 				return queued, err
@@ -2660,6 +2679,7 @@ func (s *Store) LoadDeploymentConfiguration(ctx context.Context, taskID, certifi
 		LEFT JOIN certificate_cloud_assets asset ON asset.certificate_version_id = v.id AND asset.cloud_credential_id = cc.id
 		WHERE c.id = $2 AND c.deleted_at IS NULL
           AND (($1 = '' AND d.enabled) OR att.automation_task_id IS NOT NULL)
+ AND NOT EXISTS(SELECT 1 FROM site_sync_pauses p WHERE p.certificate_id=c.id AND p.deployment_target_id=t.id)
     `, taskID, certificateID, targetID).Scan(&config.CertificateID, &config.TargetID, &config.TargetName, &config.Hostname, &config.Protocol, &config.RegionID, &config.LoadBalancerID, &config.ListenerID, &config.RemoteCertificateID, &config.LastUploadedVersionID,
 		&config.CertificateVersionID, &config.CertificateCiphertext, &config.PrivateKeyCiphertext, &config.ChainCiphertext,
 		&config.CloudCredential.ID, &config.CloudCredential.Provider, &config.CloudCredential.VersionID, &config.CloudCredential.CredentialsCiphertext, &config.CloudCredential.Status, &config.VersionInvalid, &config.ListenerConflict)
@@ -2854,6 +2874,7 @@ func (s *Store) SaveCertificateVersion(ctx context.Context, material Certificate
 func queueVersionDelivery(ctx context.Context, tx pgx.Tx, certID, versionID, key string) error {
 	rows, err := tx.Query(ctx, `SELECT d.deployment_target_id FROM certificate_deployments d
         WHERE d.certificate_id = $1 AND d.enabled AND d.auto_deploy
+ AND NOT EXISTS(SELECT 1 FROM site_sync_pauses p WHERE p.certificate_id=d.certificate_id AND p.deployment_target_id=d.deployment_target_id)
         AND NOT EXISTS (
             SELECT 1 FROM certificate_site_links l WHERE l.certificate_id=d.certificate_id
               AND l.deployment_target_id=d.deployment_target_id AND l.task_id IS NOT NULL
@@ -2890,6 +2911,7 @@ func queueVersionDelivery(ctx context.Context, tx pgx.Tx, certID, versionID, key
 		SELECT a.id, a.action_type, COALESCE(a.cloud_credential_id::text, ''), COALESCE(att.deployment_target_id::text, '')
 		FROM automation_tasks a
 		LEFT JOIN automation_task_targets att ON att.automation_task_id = a.id AND att.enabled
+ AND NOT EXISTS(SELECT 1 FROM site_sync_pauses p WHERE p.certificate_id=a.certificate_id AND p.deployment_target_id=att.deployment_target_id)
 		WHERE a.certificate_id = $1 AND a.action_type IN ('upload_ssl', 'deploy_alb') AND a.enabled AND a.deleted_at IS NULL
 		ORDER BY a.id, att.position
 	`, certID)

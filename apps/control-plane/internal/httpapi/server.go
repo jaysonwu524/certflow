@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/mail"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -166,6 +167,7 @@ func (s *Server) Router() http.Handler {
 		api.Delete("/automations/{automationID}", s.deleteAutomation)
 		api.Post("/automations/{automationID}/run", s.runAutomation)
 		api.Get("/workspace", s.workspace)
+		api.Get("/workspace/activity", s.workspaceActivity)
 		api.Get("/certificates", s.listCertificates)
 		api.Post("/certificates", s.createCertificate)
 		api.Get("/certificates/{certificateID}", s.getCertificate)
@@ -1243,6 +1245,10 @@ func (s *Server) runAutomation(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "automation_run_in_progress", "automation task already has a queued or running batch")
 			return
 		}
+		if errors.Is(err, store.ErrSiteUnavailable) {
+			writeError(w, http.StatusConflict, "no_active_targets", "All deployment targets are paused or unavailable")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "automation_queue_failed", "could not queue automation task")
 		return
 	}
@@ -1744,6 +1750,14 @@ func (s *Server) createCertificate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	id, err := s.store.CreateCertificate(r.Context(), input)
+	if errors.Is(err, store.ErrCertificateNameExists) {
+		writeError(w, http.StatusConflict, "certificate_name_exists", "Choose a different certificate name")
+		return
+	}
+	if errors.Is(err, store.ErrRequestConflict) {
+		writeError(w, 409, "request_conflict", "This request has already been submitted with different settings")
+		return
+	}
 	if err != nil {
 		if errors.Is(err, store.ErrSiteUnavailable) {
 			writeError(w, http.StatusConflict, "site_unavailable", "Site is unavailable or its ALB listener already has a certificate binding")
@@ -2004,7 +2018,10 @@ func validateCertificate(input domain.CreateCertificateInput) error {
 		return store.ErrManualRenewal
 	}
 	seen := make(map[string]bool)
-	for _, target := range input.DeploymentTargetIDs {
+	if len(input.RequestID) > 128 {
+		return errors.New("request ID too long")
+	}
+	for _, target := range slices.Concat(input.DeploymentTargetIDs, input.ManualTargetIDs) {
 		if target == "" || seen[target] {
 			return store.ErrSiteUnavailable
 		}
@@ -2031,8 +2048,14 @@ func validateCertificate(input domain.CreateCertificateInput) error {
 	if input.RenewBeforeDays < 1 || input.RenewBeforeDays > 90 {
 		return errors.New("renew before days must be between 1 and 90")
 	}
+	names := make(map[string]bool)
 	for _, name := range input.Domains {
-		if strings.TrimSpace(name) == "" || strings.Count(name, "*") > 1 || (strings.Contains(name, "*") && !strings.HasPrefix(name, "*.")) {
+		normalized := strings.TrimSuffix(strings.ToLower(name), ".")
+		if names[normalized] {
+			return errors.New("duplicate domain")
+		}
+		names[normalized] = true
+		if !validSiteHostname(strings.TrimPrefix(normalized, "*.")) {
 			return errors.New("domains must be valid FQDNs or single-label wildcards")
 		}
 	}
@@ -2203,6 +2226,7 @@ func writeResourceDeleteError(w http.ResponseWriter, err error, resource string)
 func (s *Server) changeLifecycle(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Action    string `json:"action"`
+		Days      *int   `json:"renewBeforeDays"`
 		CurrentID string `json:"currentId"`
 		VersionID string `json:"versionId"`
 		TargetID  string `json:"targetId"`
@@ -2242,7 +2266,11 @@ func (s *Server) changeLifecycle(w http.ResponseWriter, r *http.Request) {
 			return nil
 		})
 	} else {
-		err = s.store.ChangeLifecycle(r.Context(), certID, input.Action, input.TargetID)
+		if input.Days != nil && (input.Action != "enable" || *input.Days < 1 || *input.Days > 90) {
+			writeError(w, 422, "invalid_certificate", "Renewal window must be 1 to 90 days")
+			return
+		}
+		err = s.store.ChangeLifecycleWithWindow(r.Context(), certID, input.Action, input.TargetID, input.Days)
 	}
 	switch {
 	case err == nil:
@@ -2278,4 +2306,14 @@ func validSiteHostname(host string) bool {
 		}
 	}
 	return true
+}
+
+func (s *Server) workspaceActivity(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	data, err := s.store.WorkspaceActivity(personalScope(r), q.Get("certificateId"), q.Get("targetId"), q.Get("jobId"))
+	if err != nil {
+		writeError(w, 500, "activity_unavailable", "Could not load workspace activity")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": data})
 }

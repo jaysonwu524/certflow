@@ -12,6 +12,7 @@ type WorkspaceQuery struct {
 }
 
 type WorkspaceSite struct {
+	Paused         bool       `json:"paused"`
 	ID             string     `json:"id"`
 	Name           string     `json:"name"`
 	Hostname       string     `json:"hostname"`
@@ -30,6 +31,7 @@ type WorkspaceSite struct {
 }
 
 type WorkspaceCertificate struct {
+	CanManage       bool            `json:"canManage"`
 	ID              string          `json:"id"`
 	Name            string          `json:"name"`
 	Domains         []string        `json:"domains"`
@@ -67,7 +69,7 @@ var workspaceSQL string
 // Workspace reads counts, selection and site evidence from the same database snapshot.
 func (s *Store) Workspace(ctx context.Context, q WorkspaceQuery) (WorkspaceSnapshot, error) {
 	out := WorkspaceSnapshot{PageSize: 20}
-	err := s.pool.QueryRow(ctx, workspaceSQL, ownerID(ctx), q.Search, q.Filter, q.Selected, max(1, q.Page), out.PageSize).Scan(
+	err := s.pool.QueryRow(ctx, workspaceSQL, ownerID(ctx), q.Search, q.Filter, q.Selected, max(1, q.Page), out.PageSize, actorID(ctx)).Scan(
 		&out.AsOf, &out.Counts.All, &out.Counts.Attention, &out.Counts.Expiring, &out.Page, &out.Data)
 	return out, err
 }

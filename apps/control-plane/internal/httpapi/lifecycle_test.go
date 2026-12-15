@@ -90,7 +90,7 @@ func (a *localProviders) RoundTrip(req *http.Request) (*http.Response, error) {
 		a.txt = ""
 		a.cleanups++
 	case "ListListeners":
-		body = `{"Listeners":[{"LoadBalancerId":"lb","ListenerId":"a","ListenerPort":443,"ListenerProtocol":"HTTPS"},{"LoadBalancerId":"lb","ListenerId":"b","ListenerPort":443,"ListenerProtocol":"HTTPS"}]}`
+		body = `{"Listeners":[{"LoadBalancerId":"lb","ListenerId":"a","ListenerPort":443,"ListenerProtocol":"HTTPS"},{"LoadBalancerId":"lb","ListenerId":"b","ListenerPort":443,"ListenerProtocol":"HTTPS"},{"LoadBalancerId":"lb","ListenerId":"c","ListenerPort":443,"ListenerProtocol":"HTTPS"}]}`
 	case "UploadUserCertificate":
 		a.uploadAttempts++
 		if slices.Contains(a.uploaded, req.Form.Get("Name")) {
@@ -259,8 +259,13 @@ func TestLifecycleAPIAndWorker(t *testing.T) {
 			check(json.Unmarshal(w.Body.Bytes(), out))
 		}
 	}
+	var issuers struct{ Data []domain.ACMEAccountSummary }
+	request("GET", "/acme-accounts?scope=mine", nil, 200, &issuers)
+	if len(issuers.Data) != 1 || issuers.Data[0].ID != acme {
+		t.Fatal("own issuer unavailable")
+	}
 	var sites []string
-	for _, listener := range []string{"a", "b"} {
+	for _, listener := range []string{"a", "b", "c"} {
 		site := domain.CreateDeploymentTargetInput{Name: listener, CloudCredentialID: cloud, RegionID: "test", LoadBalancerID: "lb", ListenerID: listener}
 		var result struct{ ID string }
 		request("POST", "/deployment-targets", site, 201, &result)
@@ -268,10 +273,23 @@ func TestLifecycleAPIAndWorker(t *testing.T) {
 		site.Name = "site-" + listener
 		request("PATCH", "/deployment-targets/"+result.ID, site, 204, nil)
 	}
-	input := domain.CreateCertificateInput{Name: "example.org", Domains: []string{"example.org"}, AcmeAccountID: acme, DefaultDNSAccountID: dns, KeyAlgorithm: "ecdsa_p256", AutoRenew: true, DeploymentTargetIDs: sites}
+	input := domain.CreateCertificateInput{Name: "example.org", Domains: []string{"example.org"}, AcmeAccountID: acme, DefaultDNSAccountID: dns, KeyAlgorithm: "ecdsa_p256", AutoRenew: true, DeploymentTargetIDs: sites[:2], ManualTargetIDs: sites[2:], RequestID: id.New()}
 	var cert struct{ ID string }
 	request("POST", "/certificates", input, 201, &cert)
+	var replay struct{ ID string }
+	request("POST", "/certificates", input, 201, &replay)
+	if replay.ID != cert.ID {
+		t.Fatal("duplicate order")
+	}
+	duplicate := input
+	duplicate.RequestID = id.New()
+	request("POST", "/certificates", duplicate, 409, nil)
+	changed := input
+	changed.Name = "different"
+	request("POST", "/certificates", changed, 409, nil)
 	path := "/certificates/" + cert.ID
+	request("POST", path+"/lifecycle", map[string]any{"action": "enable", "renewBeforeDays": 25}, 204, nil)
+	request("POST", path+"/lifecycle", map[string]any{"action": "enable", "renewBeforeDays": 91}, 422, nil)
 	issue := issuance.New(db, box).Handle
 	run := func(kind string) string {
 		t.Helper()
@@ -306,7 +324,7 @@ func TestLifecycleAPIAndWorker(t *testing.T) {
 	}
 	var relations domain.CertificateRelations
 	request("GET", path+"/relations", nil, 200, &relations)
-	if len(relations.Deployments) != 2 {
+	if len(relations.Deployments) != 3 {
 		t.Fatalf("missing sites: %+v", relations)
 	}
 	for _, d := range relations.Deployments {
@@ -317,7 +335,7 @@ func TestLifecycleAPIAndWorker(t *testing.T) {
 	var snapshot store.WorkspaceSnapshot
 	request("GET", "/workspace?filter=attention", nil, 200, &snapshot)
 	if snapshot.Counts.Attention != 1 || len(snapshot.Data) != 1 || snapshot.Data[0].ID != cert.ID ||
-		len(snapshot.Data[0].Sites) != 2 || alb.uploadAttempts != 1 || alb.writes != 1 {
+		len(snapshot.Data[0].Sites) != 3 || snapshot.Data[0].RenewBeforeDays != 25 || alb.uploadAttempts != 1 || alb.writes != 1 {
 		t.Fatalf("unexpected workspace after partial deployment: %+v", snapshot)
 	}
 	request("GET", "/workspace?page=0", nil, 400, nil)
@@ -391,6 +409,12 @@ func TestLifecycleAPIAndWorker(t *testing.T) {
 	}
 	request("GET", path+"/relations", nil, 200, &relations)
 	for _, d := range relations.Deployments {
+		if d.TargetID == sites[2] {
+			if d.AutoDeploy || d.LastDeployedAt != nil || alb.installed["c"] != "" {
+				t.Fatal("manual site received automatic delivery")
+			}
+			continue
+		}
 		if d.Fingerprint != fmt.Sprintf("%x", sha256.Sum256(alb.leaf)) || d.Status != "succeeded" || d.LastError != "" {
 			t.Fatalf("stale site: %+v", d)
 		}
@@ -426,9 +450,12 @@ func TestLifecycleAPIAndWorker(t *testing.T) {
 		Data []domain.DeploymentTargetSummary
 	}
 	request("GET", "/deployment-targets", nil, 200, &inventory)
-	if len(inventory.Data) != 2 || inventory.Data[0].CertificateID != cert.ID || inventory.Data[0].InstalledUntil == nil {
+	if len(inventory.Data) != 3 || inventory.Data[0].CertificateID != cert.ID || inventory.Data[0].InstalledUntil != nil {
 		t.Fatalf("missing site health: %+v", inventory)
 	}
+	request("POST", path+"/lifecycle", map[string]string{"action": "pause", "targetId": sites[0]}, 204, nil)
+	request("POST", path+"/lifecycle", map[string]string{"action": "sync", "targetId": sites[0]}, 409, nil)
+	request("POST", path+"/lifecycle", map[string]string{"action": "resume", "targetId": sites[0]}, 204, nil)
 	alb.installed["a"] = "outside"
 	_, err = conn.Exec(ctx, "UPDATE jobs SET updated_at=now()-interval '7 hours' WHERE kind='deploy'")
 	check(err)
@@ -442,6 +469,20 @@ func TestLifecycleAPIAndWorker(t *testing.T) {
 	checkDeliveries()
 	if alb.writes != 5 || alb.installed["a"] != "2" {
 		t.Fatal("inspection failed to selectively fix drift")
+	}
+	var activity struct {
+		Data []struct{ ID, Status, TargetID string }
+	}
+	request("GET", "/workspace/activity?certificateId="+cert.ID+"&targetId="+sites[1], nil, 200, &activity)
+	recovered := false
+	for _, item := range activity.Data {
+		if item.TargetID != sites[1] {
+			t.Fatal("wrong target")
+		}
+		recovered = recovered || item.Status == "recovered"
+	}
+	if !recovered {
+		t.Fatalf("missing recovery: %+v", activity)
 	}
 	var incidents, recoveries int
 	for _, kind := range []string{"deploy", "renew"} {

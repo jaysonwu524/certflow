@@ -183,7 +183,8 @@ export function NotificationCenter({ workspace = false }: { workspace?: boolean 
     if (!selected) return;
     setSelected(null);
     if (selected.topic === "execution.status") {
-      router.push("/executions");
+      const cert = selected.payload.certificateId;
+      router.push(workspace ? "/workspace/activity" + (cert ? "?certificateId=" + encodeURIComponent(cert) : "") : "/executions");
       return;
     }
     if (selected.topic === "verification.status") {

@@ -14,6 +14,7 @@ WITH visible AS (
          t.config->>'region_id' AS region,t.config->>'listener_id' AS listener,
          bool_or(h.task_id IS NOT NULL) OVER target AS advanced,
          bool_or(h.task_id IS NULL) OVER target AS direct,
+         EXISTS(SELECT 1 FROM site_sync_pauses p WHERE p.certificate_id=h.certificate_id AND p.deployment_target_id=h.deployment_target_id) AS paused,
          h.auto_deploy AS "autoDeploy",h.sync_status AS "syncStatus",h.verification,
          h.deployed_at AS "deployedAt",h.checked_at AS "checkedAt",h.installed_until AS "installedUntil",
          h.error_code AS "errorCode",h.error_message AS "lastError"
@@ -42,7 +43,7 @@ WITH visible AS (
 ), chosen AS (
   SELECT COALESCE(max(page) FILTER (WHERE id::text=$4),least($5::bigint,coalesce(max(page),1))) AS page FROM ranked
 ), items AS (
-  SELECT c.id,c.name,c.domains,c.status,c.key_algorithm AS "keyAlgorithm",c.validation_mode AS "validationMode",
+  SELECT c.id,c.name,c.domains,c.status,c.owner_user_id::text=$7 AS "canManage",c.key_algorithm AS "keyAlgorithm",c.validation_mode AS "validationMode",
          c.last_error_code AS "errorCode",c.last_error AS "lastError",c.not_before AS "notBefore",c.not_after AS "notAfter",
          c.renew_before_days AS "renewBeforeDays",p.next_check AS "nextCheck",p.advanced AS "advancedRenewal",
          c.waiting AS "waitingDNS",r.attention,r.expiring,c.created_at,

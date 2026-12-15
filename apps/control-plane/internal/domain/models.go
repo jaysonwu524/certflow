@@ -223,6 +223,8 @@ type ExecutionSummary struct {
 }
 
 type CreateCertificateInput struct {
+	RequestID           string   `json:"requestId,omitempty"`
+	ManualTargetIDs     []string `json:"manualTargetIds,omitempty"`
 	AutoRenew           bool     `json:"autoRenew"`
 	DeploymentTargetIDs []string `json:"deploymentTargetIds"`
 	Name                string   `json:"name"`

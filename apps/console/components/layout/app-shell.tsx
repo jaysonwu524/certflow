@@ -157,7 +157,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     router.refresh();
   }
   if (pathname === "/" || pathname === "/login" || pathname === "/register") return <>{children}</>;
-  const workspace = pathname === "/workspace";
+  const workspace = pathname === "/workspace" || pathname.startsWith("/workspace/");
+  const activity = pathname === "/workspace/activity";
   const actions = (
     <div className="app-header-actions">
       <div className="header-preference-actions">
@@ -255,10 +256,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               CertFlow
             </Link>
             <nav aria-label={t("navigation.main")}>
-              <Link href="/workspace" aria-current="page">
+              <Link href="/workspace" aria-current={activity ? undefined : "page"}>
                 {t("nav.workspace")}
               </Link>
-              <Link href="/executions">{locale === "en" ? "Activity" : "活动记录"}</Link>
+              <Link href="/workspace/activity" aria-current={activity ? "page" : undefined}>{locale === "en" ? "Activity" : "活动记录"}</Link>
               <Link href="/settings">{t("nav.settings")}</Link>
             </nav>
             {actions}

@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@heroui/react";
 import { Globe, RefreshCw, ShieldCheck } from "lucide-react";
 import { ResourceModal, ModalCancelButton } from "@/components/ui/resource-modal";
+import { validateDomains } from "@/lib/certificate-domains";
 import { apiRequest } from "@/lib/api-client";
 import type { ACMEAccount, DNSAccount, DeploymentTarget } from "@/lib/api";
 import { useLocale } from "@/components/providers/locale-provider";
@@ -316,22 +317,4 @@ function RequestForm({ acmeAccounts, dnsAccounts, targets }: Props) {
       </form>
     </ResourceModal>
   );
-}
-function validateDomains(domains: string[], t: ReturnType<typeof useLocale>["t"]) {
-  const unique = new Set<string>();
-  const wildcards = new Map<string, string>();
-  for (const domain of domains) {
-    if (unique.has(domain)) return t("certificate.domainDuplicate", { domain });
-    unique.add(domain);
-    if (domain.length > 253 || !/^(\*\.)?([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(domain))
-      return t("certificate.domainInvalid", { domain });
-    if (domain.startsWith("*.")) wildcards.set(domain.slice(2), domain);
-  }
-  for (const domain of domains) {
-    if (domain.startsWith("*.")) continue;
-    const [, ...parentLabels] = domain.split(".");
-    const wildcard = wildcards.get(parentLabels.join("."));
-    if (wildcard) return t("certificate.domainCovered", { domain, wildcard });
-  }
-  return "";
 }

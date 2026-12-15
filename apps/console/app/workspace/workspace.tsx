@@ -22,6 +22,8 @@ import { useLocale, type TranslationKey } from "@/components/providers/locale-pr
 import { translateErrorCode } from "@/lib/error-message";
 import { formatDate, formatDateTime } from "@/lib/presentation";
 import type { WorkspaceSnapshot, WorkspaceCertificate, WorkspaceSite } from "@/lib/api";
+import { LifecycleButton } from "./lifecycle";
+import controls from "./controls.module.css";
 import styles from "./workspace.module.css";
 
 const day = 86400000;
@@ -164,7 +166,7 @@ export function Workspace({ snapshot, admin }: { snapshot: WorkspaceSnapshot | n
           >
             <RotateCw size={17} />
           </button>
-          <Link className={styles.primary} href="/certificates?modal=create">
+          <Link className={styles.primary} href="/workspace/new">
             <Plus size={17} />
             {zh ? "申请证书" : "New certificate"}
           </Link>
@@ -214,7 +216,7 @@ export function Workspace({ snapshot, admin }: { snapshot: WorkspaceSnapshot | n
             {!data.length && (
               <div className={styles.empty}>
                 {filter === "all" && !params.get("q") ? (
-                  <Link href="/certificates?modal=create">
+                  <Link href="/workspace/new">
                     {zh ? "申请第一张证书" : "Request your first certificate"}
                   </Link>
                 ) : (
@@ -250,7 +252,10 @@ export function Workspace({ snapshot, admin }: { snapshot: WorkspaceSnapshot | n
               )}
             </div>
           )}
-          <Link href="/executions" className={styles.history}>
+          <Link
+            href={mine ? "/workspace/activity?scope=mine" : "/workspace/activity"}
+            className={styles.history}
+          >
             <History size={16} />
             {zh ? "查看所有活动" : "All activity"}
           </Link>
@@ -368,10 +373,14 @@ function Detail({ cert: c, now }: { cert: WorkspaceCertificate; now: number }) {
               </small>
             )}
           </div>
-          <Link href={legacy}>
-            {zh ? "证书管理" : "Manage"}
-            <ArrowUpRight size={15} />
-          </Link>
+          <div className={controls.tools}>
+            {c.validationMode === "auto" && <LifecycleButton cert={c} action="enable" />}
+            {c.nextCheck && <LifecycleButton cert={c} action="disable" />}
+            <Link href={legacy}>
+              {zh ? "证书管理" : "Manage"}
+              <ArrowUpRight size={15} />
+            </Link>
+          </div>
         </div>
       </article>
       <article className={styles.sites}>
@@ -379,20 +388,23 @@ function Detail({ cert: c, now }: { cert: WorkspaceCertificate; now: number }) {
           <h2>
             {zh ? "关联网站" : "Linked sites"} <span>{c.sites.length}</span>
           </h2>
-          <Link href="/sites">
-            {zh ? "管理网站" : "Manage sites"}
-            <ArrowUpRight size={15} />
-          </Link>
+          <div className={controls.tools}>
+            <LifecycleButton cert={c} action="attach" />
+            <Link href="/sites">
+              {zh ? "管理网站" : "Manage sites"}
+              <ArrowUpRight size={15} />
+            </Link>
+          </div>
         </div>
         {!c.sites.length && (
           <div className={styles.empty}>
             <p>{zh ? "尚未关联网站" : "No sites linked"}</p>
-            <Link href={legacy}>{zh ? "关联网站" : "Link a site"}</Link>
           </div>
         )}
         {c.sites.map((s) => (
           <Site
             key={s.id}
+            cert={c}
             site={s}
             open={params.get("site") === s.id}
             href={href({ selected: c.id, site: params.get("site") === s.id ? "" : s.id })}
@@ -400,6 +412,10 @@ function Detail({ cert: c, now }: { cert: WorkspaceCertificate; now: number }) {
         ))}
       </article>
       <div className={styles.links}>
+        <Link href={"/workspace/activity?certificateId=" + c.id}>
+          {zh ? "证书活动" : "Certificate activity"}
+        </Link>
+        {c.notAfter && <LifecycleButton cert={c} action="rollback" />}
         <Link href={legacy + "&section=versions"}>{zh ? "版本与回滚" : "Versions and rollback"}</Link>
         <Link href="/automations">{zh ? "高级策略" : "Advanced policies"}</Link>
       </div>
@@ -407,7 +423,17 @@ function Detail({ cert: c, now }: { cert: WorkspaceCertificate; now: number }) {
   );
 }
 
-function Site({ site: s, open, href }: { site: WorkspaceSite; open: boolean; href: string }) {
+function Site({
+  cert,
+  site: s,
+  open,
+  href,
+}: {
+  cert: WorkspaceCertificate;
+  site: WorkspaceSite;
+  open: boolean;
+  href: string;
+}) {
   const { locale, t } = useLocale();
   const zh = locale === "zh-CN";
   const sync =
@@ -447,7 +473,17 @@ function Site({ site: s, open, href }: { site: WorkspaceSite; open: boolean; hre
           <b>{s.name}</b>
           <small>
             {s.hostname || s.listener} · {source} ·{" "}
-            {s.autoDeploy ? (zh ? "自动" : "Auto") : zh ? "手动" : "Manual"}
+            {s.paused
+              ? zh
+                ? "已暂停"
+                : "Paused"
+              : s.autoDeploy
+                ? zh
+                  ? "自动"
+                  : "Auto"
+                : zh
+                  ? "手动"
+                  : "Manual"}
           </small>
         </div>
         <span className={problem ? styles.warn : undefined}>
@@ -470,6 +506,15 @@ function Site({ site: s, open, href }: { site: WorkspaceSite; open: boolean; hre
           {s.syncStatus === "failed" && (
             <p className={styles.warn}>{translateErrorCode(s.errorCode, s.lastError || sync, t)}</p>
           )}
+          <div className={controls.tools}>
+            {cert.notAfter && !s.paused && <LifecycleButton cert={cert} site={s} action="sync" />}
+            {(s.autoDeploy || s.paused) && (
+              <LifecycleButton cert={cert} site={s} action={s.paused ? "resume" : "pause"} />
+            )}
+            <Link href={`/workspace/activity?certificateId=${cert.id}&targetId=${s.id}`}>
+              {zh ? "网站活动" : "Site activity"}
+            </Link>
+          </div>
         </div>
       )}
     </div>

@@ -409,6 +409,7 @@ export type WorkspaceSite = Pick<
   | "checkedAt"
   | "errorCode"
 > & {
+  paused: boolean;
   direct: boolean;
   advanced: boolean;
   listener: string;
@@ -426,6 +427,7 @@ export type WorkspaceCertificate = Pick<
   waitingDNS: boolean;
   attention: boolean;
   expiring: boolean;
+  canManage: boolean;
   advancedRenewal: boolean;
   sites: WorkspaceSite[];
 };
@@ -438,4 +440,23 @@ export type WorkspaceSnapshot = {
 };
 export function getWorkspace(params: URLSearchParams) {
   return apiGet<WorkspaceSnapshot | null>("/workspace?" + params, null);
+}
+
+export type WorkspaceActivity = {
+  id: string;
+  certificateId: string;
+  certificate: string;
+  targetId: string;
+  site: string;
+  kind: string;
+  status: string;
+  attempt: number;
+  nextRun: string;
+  updatedAt: string;
+  errorCode: string;
+  message: string;
+};
+
+export function getWorkspaceActivity(params: URLSearchParams) {
+  return apiGet<{ data: WorkspaceActivity[] }>("/workspace/activity?" + params, { data: [] });
 }

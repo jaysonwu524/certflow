@@ -41,6 +41,7 @@ func (s *Store) QueueSiteInspections(ctx context.Context) (int, error) {
   JOIN deployment_targets t ON t.id=d.deployment_target_id AND t.deleted_at IS NULL AND t.status='active'
   WHERE c.deleted_at IS NULL AND c.status NOT IN ('disabled','revoked') AND v.revoked_at IS NULL
     AND v.not_after>now() AND v.not_before<=now()
+    AND NOT EXISTS(SELECT 1 FROM site_sync_pauses p WHERE p.certificate_id=c.id AND p.deployment_target_id=t.id)
     AND NOT EXISTS(SELECT 1 FROM certificate_site_links l WHERE l.certificate_id=c.id
         AND l.deployment_target_id=t.id AND l.task_id IS NOT NULL)
     AND NOT EXISTS(SELECT 1 FROM jobs WHERE kind='deploy' AND payload->>'certificate_id'=c.id::text
