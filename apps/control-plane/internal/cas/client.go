@@ -32,20 +32,30 @@ func (c *Client) UploadUserCertificate(ctx context.Context, credentials Credenti
 }
 
 // UserCertificateExists confirms that a CAS certificate ID can still be read.
-// The API returns a non-2xx response for a deleted or otherwise unavailable ID.
+// Only a missing resource permits a fresh upload. A lookup failure must stop it.
 func (c *Client) UserCertificateExists(ctx context.Context, credentials Credentials, certificateID string) (bool, error) {
-	if strings.TrimSpace(certificateID) == "" {
+	certificateID = strings.TrimSpace(certificateID)
+	if certificateID == "" {
 		return false, nil
 	}
-	var response struct{}
-	err := c.rpc.Call(ctx, endpoint, apiVersion, "DescribeUserCertificate", credentials, url.Values{"CertId": {certificateID}}, &response)
+	var response struct {
+		ID json.RawMessage `json:"Id"`
+	}
+	// CertFilter suppresses certificate and private key material.
+	err := c.rpc.Call(ctx, endpoint, apiVersion, "GetUserCertificateDetail", credentials, url.Values{
+		"CertId": {certificateID}, "CertFilter": {"true"},
+	}, &response)
 	if err == nil {
+		if id, parseErr := parseCertificateID(response.ID); parseErr != nil || id != certificateID {
+			return false, &aliyunrpc.Error{Code: "invalid_provider_response", Message: "Aliyun certificate lookup did not return the requested ID"}
+		}
 		return true, nil
 	}
 	var providerError *aliyunrpc.Error
 	if errors.As(err, &providerError) {
-		code := strings.ToLower(providerError.Code)
-		if strings.Contains(code, "notfound") || strings.Contains(code, "notexist") || strings.Contains(code, "not_found") || strings.Contains(code, "not_exist") {
+		// InvalidAction.NotFound describes the API operation, not the certificate.
+		switch strings.ToLower(providerError.Code) {
+		case "notfound", "notfound.certificate", "notfound.certid":
 			return false, nil
 		}
 	}

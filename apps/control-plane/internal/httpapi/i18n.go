@@ -148,7 +148,7 @@ var chineseErrorMessages = map[string]string{
 	"webhook_delivery_failed":                   "Webhook 测试投递失败",
 	"notification_read_limit":                   "一次最多可更新 100 条通知",
 	"aliyun_unavailable":                        "阿里云 API 暂时不可用，请稍后重试",
-	"aliyun_name_duplicate":                     "阿里云证书名称已存在，请重试以生成新的版本名称",
+	"aliyun_name_duplicate":                     "阿里云已存在同名证书，请核对云端证书与当前版本的关联",
 	"dns_provider_unavailable":                  "DNS 服务商操作失败，请稍后重试",
 	"streaming_unsupported":                     "当前响应不支持实时事件流",
 	"cloud_credential_unavailable":              "云凭证不可用，请先完成验证或启用凭证",
