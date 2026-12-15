@@ -34,7 +34,7 @@ func TestUserCertificateExists(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			transport := transportFunc(func(req *http.Request) (*http.Response, error) {
-				defer req.Body.Close()
+				defer func() { _ = req.Body.Close() }()
 				if err := req.ParseForm(); err != nil {
 					return nil, err
 				}
