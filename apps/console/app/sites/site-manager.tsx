@@ -48,7 +48,7 @@ export function SiteManager({ sites, credentials }: Props) {
             </small>
             {site.certificateId ? (
               <>
-                <Link href={"/certificates?selected=" + site.certificateId}>{site.certificateName} ↗</Link>
+                <Link href={"/workspace?selected=" + site.certificateId + "&site=" + site.id}>{site.certificateName} ↗</Link>
                 <small>
                   {zh ? "当前证书到期" : "Certificate expiry"} · {formatDate(site.notAfter, locale)}
                   {site.installedUntil && site.notAfter !== site.installedUntil

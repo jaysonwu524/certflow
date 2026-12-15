@@ -157,6 +157,117 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     router.refresh();
   }
   if (pathname === "/" || pathname === "/login" || pathname === "/register") return <>{children}</>;
+  const workspace = pathname === "/workspace";
+  const actions = (
+    <div className="app-header-actions">
+      <div className="header-preference-actions">
+        {currentUser ? <NotificationCenter workspace={workspace} /> : null}
+        <Dropdown>
+          <Dropdown.Trigger className="theme-trigger" aria-label={t("theme.change")}>
+            {selectedTheme === "dark" ? (
+              <Moon size={16} aria-hidden="true" />
+            ) : selectedTheme === "light" ? (
+              <Sun size={16} aria-hidden="true" />
+            ) : (
+              <Monitor size={16} aria-hidden="true" />
+            )}
+          </Dropdown.Trigger>
+          <Dropdown.Popover placement="bottom end">
+            <Dropdown.Menu
+              selectedKeys={[selectedTheme]}
+              selectionMode="single"
+              onAction={(key) => setTheme(String(key))}
+            >
+              <Dropdown.Item id="system">
+                <Monitor size={16} />
+                {t("theme.system")}
+              </Dropdown.Item>
+              <Dropdown.Item id="light">
+                <Sun size={16} />
+                {t("theme.light")}
+              </Dropdown.Item>
+              <Dropdown.Item id="dark">
+                <Moon size={16} />
+                {t("theme.dark")}
+              </Dropdown.Item>
+            </Dropdown.Menu>
+          </Dropdown.Popover>
+        </Dropdown>
+        <Dropdown>
+          <Dropdown.Trigger className="locale-trigger" aria-label={t("language.change")}>
+            <Languages size={16} aria-hidden="true" />
+            <span>{locale === "zh-CN" ? "中" : "EN"}</span>
+          </Dropdown.Trigger>
+          <Dropdown.Popover placement="bottom end">
+            <Dropdown.Menu
+              selectedKeys={[locale]}
+              selectionMode="single"
+              onAction={(key) => setLocale(key as "zh-CN" | "en")}
+            >
+              <Dropdown.Item id="zh-CN">{t("language.zh-CN")}</Dropdown.Item>
+              <Dropdown.Item id="en">{t("language.en")}</Dropdown.Item>
+            </Dropdown.Menu>
+          </Dropdown.Popover>
+        </Dropdown>
+      </div>
+      {currentUser ? (
+        <Dropdown>
+          <Dropdown.Trigger className="account-trigger" aria-label={currentUser.email}>
+            <Avatar className="account-avatar" size="sm">
+              <Avatar.Fallback>
+                <UserCircle size={16} aria-hidden="true" />
+              </Avatar.Fallback>
+            </Avatar>
+            <span className="account-identity">
+              <span className="account-email">{currentUser.email}</span>
+              <span className="account-role">
+                {currentUser.role === "admin" ? t("account.admin") : t("account.user")}
+              </span>
+            </span>
+          </Dropdown.Trigger>
+          <Dropdown.Popover placement="bottom end">
+            <Dropdown.Menu
+              onAction={(key) => {
+                if (key === "profile") router.push("/profile");
+                if (key === "logout") void logout();
+              }}
+            >
+              <Dropdown.Item id="profile">
+                <UserCircle size={16} />
+                {t("account.profile")}
+              </Dropdown.Item>
+              <Dropdown.Item id="logout" className="danger-menu-item">
+                <LogOut size={16} />
+                {t("account.logout")}
+              </Dropdown.Item>
+            </Dropdown.Menu>
+          </Dropdown.Popover>
+        </Dropdown>
+      ) : null}
+    </div>
+  );
+  if (workspace) {
+    return (
+      <div className="workspace-frame">
+        <header className="workspace-head">
+          <div>
+            <Link className="workspace-brand" href="/workspace">
+              CertFlow
+            </Link>
+            <nav aria-label={t("navigation.main")}>
+              <Link href="/workspace" aria-current="page">
+                {t("nav.workspace")}
+              </Link>
+              <Link href="/executions">{locale === "en" ? "Activity" : "活动记录"}</Link>
+              <Link href="/settings">{t("nav.settings")}</Link>
+            </nav>
+            {actions}
+          </div>
+        </header>
+        <main>{children}</main>
+      </div>
+    );
+  }
   return (
     <div className={`app-frame ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
       <aside className={`sidebar ${navOpen ? "mobile-nav-open" : ""}`}>
@@ -188,6 +299,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <nav className="sidebar-nav" aria-label={t("navigation.main")}>
           <div className="nav-group nav-group-primary">
+            <NavigationLink
+              item={{
+                href: "/workspace",
+                labelKey: "nav.workspace",
+                descriptionKey: "nav.workspace",
+                icon: ShieldCheck,
+              }}
+              onNavigate={() => setNavOpen(false)}
+            />
             <NavigationLink item={dashboardItem} onNavigate={() => setNavOpen(false)} />
           </div>
           <div className="nav-group">
@@ -223,92 +343,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </Breadcrumbs>
             <p className="app-header-description">{t(activeItem?.descriptionKey ?? "section.dashboard")}</p>
           </div>
-          <div className="app-header-actions">
-            <div className="header-preference-actions">
-              {currentUser ? <NotificationCenter /> : null}
-              <Dropdown>
-                <Dropdown.Trigger className="theme-trigger" aria-label={t("theme.change")}>
-                  {selectedTheme === "dark" ? (
-                    <Moon size={16} aria-hidden="true" />
-                  ) : selectedTheme === "light" ? (
-                    <Sun size={16} aria-hidden="true" />
-                  ) : (
-                    <Monitor size={16} aria-hidden="true" />
-                  )}
-                </Dropdown.Trigger>
-                <Dropdown.Popover placement="bottom end">
-                  <Dropdown.Menu
-                    selectedKeys={[selectedTheme]}
-                    selectionMode="single"
-                    onAction={(key) => setTheme(String(key))}
-                  >
-                    <Dropdown.Item id="system">
-                      <Monitor size={16} />
-                      {t("theme.system")}
-                    </Dropdown.Item>
-                    <Dropdown.Item id="light">
-                      <Sun size={16} />
-                      {t("theme.light")}
-                    </Dropdown.Item>
-                    <Dropdown.Item id="dark">
-                      <Moon size={16} />
-                      {t("theme.dark")}
-                    </Dropdown.Item>
-                  </Dropdown.Menu>
-                </Dropdown.Popover>
-              </Dropdown>
-              <Dropdown>
-                <Dropdown.Trigger className="locale-trigger" aria-label={t("language.change")}>
-                  <Languages size={16} aria-hidden="true" />
-                  <span>{locale === "zh-CN" ? "中" : "EN"}</span>
-                </Dropdown.Trigger>
-                <Dropdown.Popover placement="bottom end">
-                  <Dropdown.Menu
-                    selectedKeys={[locale]}
-                    selectionMode="single"
-                    onAction={(key) => setLocale(key as "zh-CN" | "en")}
-                  >
-                    <Dropdown.Item id="zh-CN">{t("language.zh-CN")}</Dropdown.Item>
-                    <Dropdown.Item id="en">{t("language.en")}</Dropdown.Item>
-                  </Dropdown.Menu>
-                </Dropdown.Popover>
-              </Dropdown>
-            </div>
-            {currentUser ? (
-              <Dropdown>
-                <Dropdown.Trigger className="account-trigger" aria-label={currentUser.email}>
-                  <Avatar className="account-avatar" size="sm">
-                    <Avatar.Fallback>
-                      <UserCircle size={16} aria-hidden="true" />
-                    </Avatar.Fallback>
-                  </Avatar>
-                  <span className="account-identity">
-                    <span className="account-email">{currentUser.email}</span>
-                    <span className="account-role">
-                      {currentUser.role === "admin" ? t("account.admin") : t("account.user")}
-                    </span>
-                  </span>
-                </Dropdown.Trigger>
-                <Dropdown.Popover placement="bottom end">
-                  <Dropdown.Menu
-                    onAction={(key) => {
-                      if (key === "profile") router.push("/profile");
-                      if (key === "logout") void logout();
-                    }}
-                  >
-                    <Dropdown.Item id="profile">
-                      <UserCircle size={16} />
-                      {t("account.profile")}
-                    </Dropdown.Item>
-                    <Dropdown.Item id="logout" className="danger-menu-item">
-                      <LogOut size={16} />
-                      {t("account.logout")}
-                    </Dropdown.Item>
-                  </Dropdown.Menu>
-                </Dropdown.Popover>
-              </Dropdown>
-            ) : null}
-          </div>
+          {actions}
         </header>
         <main className="main-content">
           <div className="content-area">{children}</div>

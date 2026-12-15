@@ -314,6 +314,14 @@ func TestLifecycleAPIAndWorker(t *testing.T) {
 			t.Fatalf("missing failure: %+v", d)
 		}
 	}
+	var snapshot store.WorkspaceSnapshot
+	request("GET", "/workspace?filter=attention", nil, 200, &snapshot)
+	if snapshot.Counts.Attention != 1 || len(snapshot.Data) != 1 || snapshot.Data[0].ID != cert.ID ||
+		len(snapshot.Data[0].Sites) != 2 || alb.uploadAttempts != 1 || alb.writes != 1 {
+		t.Fatalf("unexpected workspace after partial deployment: %+v", snapshot)
+	}
+	request("GET", "/workspace?page=0", nil, 400, nil)
+	request("GET", "/workspace?filter=unknown", nil, 400, nil)
 	sync := map[string]string{"action": "sync", "targetId": sites[1]}
 	// A missing API action must not cause another upload of the same version.
 	alb.lookupUnavailable = true
@@ -328,6 +336,10 @@ func TestLifecycleAPIAndWorker(t *testing.T) {
 		if run("deploy") != "succeeded" {
 			t.Fatal("retry failed")
 		}
+	}
+	request("GET", "/workspace?filter=attention", nil, 200, &snapshot)
+	if snapshot.Counts.Attention != 0 || snapshot.Counts.All != 1 || len(snapshot.Data) != 0 {
+		t.Fatalf("recovered site still needs attention: %+v", snapshot)
 	}
 	if len(alb.uploaded) != 1 || alb.writes != 2 || alb.installed["b"] != "1" {
 		t.Fatalf("redundant cloud write: %+v", alb)

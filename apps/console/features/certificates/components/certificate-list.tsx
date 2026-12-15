@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Button, Input, ListBox, Select, Table, TextArea } from "@heroui/react";
@@ -138,6 +139,7 @@ export function CertificateList({
     const params = new URLSearchParams(searchParams.toString());
     params.delete("selected");
     params.delete("mode");
+    params.delete("section");
     router.replace(params.size ? `${pathname}?${params}` : pathname, { scroll: false });
   }
 
@@ -1035,6 +1037,7 @@ function CertificateOverview({
   certificate: Certificate;
   targets: DeploymentTarget[];
 }) {
+  const showVersions = useSearchParams().get("section") === "versions";
   const [revision, reload] = useState(0);
   const router = useRouter();
   const { locale, t } = useLocale();
@@ -1076,6 +1079,9 @@ function CertificateOverview({
   }, [relations, revision, certificate.status, router]);
   return (
     <div className="certificate-detail">
+      <Link className="flow-link" href={"/workspace?selected=" + certificate.id}>
+        {zh ? "在证书托管中查看" : "Open in workspace"} →
+      </Link>
       {relations ? (
         <Lifecycle
           versions={versions}
@@ -1173,7 +1179,7 @@ function CertificateOverview({
           {zh ? "无法加载版本与关联资源" : "Unable to load versions and resources"} · {loadError}
         </div>
       ) : null}
-      <details className="flow-stack">
+      <details className="flow-stack" open={showVersions}>
         <summary>{locale === "zh-CN" ? "版本历史与关联资源" : "Version history and resources"}</summary>
         <CertificateVersionHistory versions={versions} />
         <CertificateRelationSummary relations={relations} />

@@ -165,6 +165,7 @@ func (s *Server) Router() http.Handler {
 		api.Patch("/automations/{automationID}", s.updateAutomation)
 		api.Delete("/automations/{automationID}", s.deleteAutomation)
 		api.Post("/automations/{automationID}/run", s.runAutomation)
+		api.Get("/workspace", s.workspace)
 		api.Get("/certificates", s.listCertificates)
 		api.Post("/certificates", s.createCertificate)
 		api.Get("/certificates/{certificateID}", s.getCertificate)
@@ -1525,6 +1526,24 @@ func (s *Server) adminObservability(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, response)
+}
+
+func (s *Server) workspace(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	page, err := strconv.Atoi(q.Get("page"))
+	filter := q.Get("filter")
+	if (q.Has("page") && (err != nil || page < 1)) || (filter != "" && filter != "all" && filter != "attention" && filter != "expiring") {
+		writeError(w, http.StatusBadRequest, "invalid_workspace_query", "invalid filter or page")
+		return
+	}
+	result, err := s.store.Workspace(personalScope(r), store.WorkspaceQuery{
+		Search: strings.TrimSpace(q.Get("q")), Filter: filter, Selected: q.Get("selected"), Page: page,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "certificates_unavailable", "could not load workspace")
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (s *Server) listCertificates(w http.ResponseWriter, r *http.Request) {

@@ -395,3 +395,47 @@ export function getAutomations(scope?: "mine") {
   });
 }
 import { cookies } from "next/headers";
+
+export type WorkspaceSite = Pick<
+  DeploymentTarget,
+  | "id"
+  | "name"
+  | "hostname"
+  | "autoDeploy"
+  | "syncStatus"
+  | "verification"
+  | "deployedAt"
+  | "installedUntil"
+  | "checkedAt"
+  | "errorCode"
+> & {
+  direct: boolean;
+  advanced: boolean;
+  listener: string;
+  region: string;
+  lastError: string;
+};
+export type WorkspaceCertificate = Pick<
+  Certificate,
+  "id" | "name" | "domains" | "status" | "keyAlgorithm" | "validationMode" | "notAfter" | "lastError"
+> & {
+  errorCode: string;
+  notBefore: string | null;
+  renewBeforeDays: number;
+  nextCheck: string | null;
+  waitingDNS: boolean;
+  attention: boolean;
+  expiring: boolean;
+  advancedRenewal: boolean;
+  sites: WorkspaceSite[];
+};
+export type WorkspaceSnapshot = {
+  asOf: string;
+  page: number;
+  pageSize: number;
+  counts: { all: number; attention: number; expiring: number };
+  data: WorkspaceCertificate[];
+};
+export function getWorkspace(params: URLSearchParams) {
+  return apiGet<WorkspaceSnapshot | null>("/workspace?" + params, null);
+}

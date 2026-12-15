@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 export type Locale = "zh-CN" | "en";
 
 export const messages = {
+  "nav.workspace": { "zh-CN": "证书托管", en: "Workspace" },
   "nav.dashboard": { "zh-CN": "概览", en: "Overview" },
   "nav.resources": { "zh-CN": "基础资源", en: "Resources" },
   "nav.operations": { "zh-CN": "证书运维", en: "Certificate Operations" },

@@ -170,7 +170,7 @@ export function HealthOverview({
               </p>
             ) : null}
             {(failures.length ? failures : linked.slice(0, 4)).map((s) => (
-              <Link key={s.id} className="flow-row" href={"/certificates?selected=" + s.certificateId}>
+              <Link key={s.id} className="flow-row" href={"/workspace?selected=" + s.certificateId + "&site=" + s.id}>
                 <Globe size={16} />
                 <div>
                   <strong>{s.name}</strong>

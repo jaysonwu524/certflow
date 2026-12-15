@@ -166,6 +166,13 @@ func TestCertificateLifecycle(t *testing.T) {
 		t.Fatalf("legacy bindings not visible: %+v", list)
 	}
 	exec("UPDATE certificate_versions SET not_after=now()+interval '1 day'")
+	snapshot, err := s.Workspace(ctx, WorkspaceQuery{Search: sites[0], Filter: "expiring", Page: 1})
+	check(err)
+	if snapshot.Counts.Expiring != 1 || len(snapshot.Data) != 1 || snapshot.Data[0].NextCheck == nil ||
+		len(snapshot.Data[0].Sites) != 2 || snapshot.Data[0].RenewBeforeDays != 30 ||
+		snapshot.Data[0].Sites[0].Advanced == snapshot.Data[0].Sites[1].Advanced {
+		t.Fatalf("incomplete workspace: %+v", snapshot)
+	}
 	exec("UPDATE automation_tasks SET next_run_at=now()")
 	exec("ALTER TABLE jobs ADD CONSTRAINT force_renew_error CHECK(kind!='renew') NOT VALID")
 	n, err := s.QueueDueAutomationTasks(ctx)
@@ -279,6 +286,23 @@ func TestMigrateV100Sites(t *testing.T) {
 	other := WithActor(ctx, Actor{ID: id.New(), Role: "user"})
 	if visible, err := s.ListCertificates(other); err != nil || len(visible) != 0 {
 		t.Fatalf("owner isolation lost: %+v %v", visible, err)
+	}
+	exec(`INSERT INTO certificates(id,name,key_algorithm,challenge_type,status,owner_user_id)
+ SELECT gen_random_uuid(),'extra-'||i,'ecdsa_p256','dns_01','failed',$1 FROM generate_series(1,21) i`, user)
+	admin := WithActor(ctx, Actor{ID: id.New(), Role: "admin"})
+	for _, scope := range []context.Context{other, WithOwnerScope(admin, actorID(admin))} {
+		result, err := s.Workspace(scope, WorkspaceQuery{Page: 1, Selected: cert})
+		if err != nil || result.Counts.All != 0 || len(result.Data) != 0 {
+			t.Fatalf("workspace isolation: %+v %v", result, err)
+		}
+	}
+	result, err := s.Workspace(admin, WorkspaceQuery{Page: 1, Selected: cert})
+	if err != nil || result.Counts.All != 22 || result.Counts.Attention != 21 || result.Page != 2 || len(result.Data) != 2 || result.Data[1].ID != cert {
+		t.Fatalf("selection across pages: %+v %v", result, err)
+	}
+	result, err = s.Workspace(ctx, WorkspaceQuery{Page: 1, Search: "LEGACY"})
+	if err != nil || len(result.Data) != 1 || len(result.Data[0].Sites) != 2 {
+		t.Fatalf("search: %+v %v", result, err)
 	}
 	if err := s.ChangeLifecycle(other, cert, "detach", auto); err == nil {
 		t.Fatal("different owner detached site")

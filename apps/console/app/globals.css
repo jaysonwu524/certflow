@@ -4750,3 +4750,47 @@ a {
  .health-stats strong {font-size:26px}
  .flow-stack .flow-row button {min-height:var(--flow-touch)}
 }
+
+/* The opt-in certificate workspace shares the account and preference controls. */
+.workspace-frame {
+  --workspace-width: 1256px;
+  --workspace-inset: clamp(16px, 3vw, 36px);
+  --workspace-gap: 20px;
+  --workspace-radius: 14px;
+  --workspace-control: 8px;
+  --workspace-tap: 44px;
+  min-height: 100dvh;
+  color: var(--text);
+  background: var(--canvas);
+  font-size: 14px;
+}
+.workspace-head {background:var(--surface); border-bottom:1px solid var(--border)}
+.workspace-head > div,.workspace-frame > main {
+  width:min(calc(100% - 2 * var(--workspace-inset)),var(--workspace-width));
+  margin-inline:auto;
+}
+.workspace-head > div,.workspace-head nav,.workspace-head a {
+  display:flex;
+  align-items:center;
+}
+.workspace-head > div {min-height:68px; gap:clamp(20px,4vw,64px)}
+.workspace-head nav {gap:clamp(18px,2.4vw,36px); align-self:stretch}
+.workspace-head a {min-height:var(--workspace-tap); font-weight:550}
+.workspace-head nav a {align-self:stretch;color:var(--text-muted);border-bottom:2px solid transparent}
+.workspace-head nav a[aria-current],.workspace-head nav a:hover {color:var(--accent);border-color:currentColor}
+.workspace-head .workspace-brand {font-size:20px; font-weight:750; letter-spacing:-.6px;gap:8px}
+.workspace-brand::before {content:""; width:30px;height:34px;background:center / contain no-repeat url(/brand/workspace-logo.svg)}
+.workspace-head .app-header-actions {margin-inline-start:auto}
+.workspace-frame :is(button,a):focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+@media (max-width: 1000px) {
+  .workspace-head .account-identity {display:none}
+  .workspace-head .account-trigger {grid-template-columns:auto;gap:0}
+}
+@media (max-width: 740px) {
+  .workspace-head > div {flex-wrap:wrap;gap:0; padding-top:6px}
+  .workspace-head nav {order:3;width:100%;justify-content:space-between}
+  .workspace-head .workspace-brand {font-size:17px;gap:4px}
+  .workspace-brand::before {width:24px}
+  .workspace-head .app-header-actions,.workspace-head .header-preference-actions {gap:0}
+  .workspace-head .app-header-actions button {min-height:var(--workspace-tap)}
+}

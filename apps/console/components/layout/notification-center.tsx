@@ -23,6 +23,7 @@ type Notification = {
   payload: {
     days?: number;
     site?: string;
+    targetId?: string;
     kind?: string;
     certificateId?: string;
     name?: string;
@@ -97,7 +98,7 @@ function notificationTime(value: string, locale: string) {
   }).format(new Date(value));
 }
 
-export function NotificationCenter() {
+export function NotificationCenter({ workspace = false }: { workspace?: boolean }) {
   const { locale, t } = useLocale();
   const router = useRouter();
   const [items, setItems] = useState<Notification[]>([]);
@@ -196,6 +197,12 @@ export function NotificationCenter() {
       return;
     }
     const certificateID = selected.payload.certificateId ?? selected.resourceId;
+    if (workspace) {
+      const query = new URLSearchParams({ selected: certificateID });
+      if (selected.payload.targetId) query.set("site", selected.payload.targetId);
+      router.push("/workspace?" + query);
+      return;
+    }
     router.push(`/certificates?selected=${encodeURIComponent(certificateID)}&mode=view`);
   }
 

@@ -3,3 +3,9 @@
 此目录用于保存 Console 与 Control Plane 之间的版本化 API 契约。引入 OpenAPI 后，规范文件命名为 `openapi.v1.yaml`，并由 CI 生成 Console 类型和客户端代码。
 
 在契约落地前，现有 Next.js BFF 路由只代理 `/api/v1`，不得把控制面内部数据库模型作为跨应用契约。
+
+### GET /api/v1/workspace
+
+Authenticated read-only snapshot of the certificate workspace. Uses the certificate list's owner scope, including `scope=mine` for administrators. Search `q` matches literal substrings in certificate names, domains, linked site names and hostnames. Counts are computed after search and before `filter=all|attention|expiring`. Expiring means still valid and expiring within 30 days. Attention includes failures, expired or revoked certificates, pending manual DNS and failed site checks.
+
+Pages start at 1 with 20 certificates per page. A matching `selected` certificate ID takes precedence over `page`. The response contains `asOf`, `page`, `pageSize`, `counts` and `data`. Each row includes current validity, renewal window, next scheduled check and deduplicated site results with policy source. Missing dates are null. No cloud APIs or jobs are invoked.
