@@ -624,8 +624,10 @@ func TestLifecycleAPIAndWorker(t *testing.T) {
 		check(err)
 		confirm(409)
 		call(200, &p)
-		if confirm(200).State != "waiting" || confirm(200).State != "waiting" {
-			t.Fatal("missing wait")
+		for attempt := 1; attempt <= 2; attempt++ {
+			if state := confirm(200).State; state != "waiting" {
+				t.Fatalf("confirmation %d: expected waiting, got %s", attempt, state)
+			}
 		}
 		request("POST", path+"/lifecycle", map[string]string{"action": "attach", "targetId": sites[2]}, 409, nil)
 		alb.installed["c"] = "801"

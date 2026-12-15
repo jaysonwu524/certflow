@@ -137,7 +137,7 @@ func measure(ctx context.Context, dns, host, fingerprint, mode string) store.Lay
 			}
 			return result
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		leaf := conn.(*tls.Conn).ConnectionState().PeerCertificates[0]
 		result.Fingerprint = fmt.Sprintf("%x", sha256.Sum256(leaf.Raw))
 		result.Until = &leaf.NotAfter

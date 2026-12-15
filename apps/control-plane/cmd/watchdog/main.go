@@ -28,7 +28,7 @@ func (w *watchdog) healthy(now time.Time) bool {
 	if err != nil {
 		return false
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	var ready struct{ Status string }
 	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&ready) != nil || ready.Status != "ready" {
 		return false
@@ -37,7 +37,7 @@ func (w *watchdog) healthy(now time.Time) bool {
 	if err != nil {
 		return false
 	}
-	defer metrics.Body.Close()
+	defer func() { _ = metrics.Body.Close() }()
 	if metrics.StatusCode != 200 {
 		return false
 	}
@@ -80,7 +80,7 @@ func (w *watchdog) sample(now time.Time) error {
 	if err != nil {
 		return fmt.Errorf("webhook unreachable")
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		return fmt.Errorf("webhook HTTP %d", res.StatusCode)
 	}

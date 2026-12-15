@@ -24,10 +24,14 @@ func TestOutageAndRecovery(t *testing.T) {
 	server := func(timestamp int64) *httptest.Server {
 		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/readyz" {
-				fmt.Fprint(w, `{"status":"ready"}`)
+				if _, err := fmt.Fprint(w, `{"status":"ready"}`); err != nil {
+					t.Error(err)
+				}
 				return
 			}
-			fmt.Fprintf(w, "certflow_heartbeat_timestamp_seconds %d\n", timestamp)
+			if _, err := fmt.Fprintf(w, "certflow_heartbeat_timestamp_seconds %d\n", timestamp); err != nil {
+				t.Error(err)
+			}
 		}))
 	}
 	api := server(now.Unix())
