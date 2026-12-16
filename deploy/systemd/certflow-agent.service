@@ -1,0 +1,18 @@
+[Unit]
+Description=CertFlow read-only TLS agent
+ConditionPathExists=%h/.local/state/certflow-agent/agent.json
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=exec
+ExecStart=%h/.local/bin/certflow-agent -state %h/.local/state/certflow-agent/agent.json run
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=20s
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+
+[Install]
+WantedBy=default.target

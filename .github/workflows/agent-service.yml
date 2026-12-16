@@ -1,0 +1,33 @@
+name: Agent systemd user service
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'apps/agent/cmd/certflow-agent/**'
+      - 'apps/agent/go.mod'
+      - 'deploy/systemd/**'
+      - '.github/workflows/agent-service.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  service:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: apps/agent/go.mod
+          cache: false
+      - name: Check unattended startup, crash recovery and explicit shutdown
+        env:
+          PILOT_RUNNER: ${{ runner.environment }}
+        run: bash deploy/systemd/test-agent.sh
