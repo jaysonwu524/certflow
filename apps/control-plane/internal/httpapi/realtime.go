@@ -26,7 +26,7 @@ type realtimeSubscriber struct {
 // database events into every API instance, while the hub handles its local SSE
 // connections without polling once per browser.
 type realtimeHub struct {
-	mu          sync.RWMutex
+	mu          sync.Mutex
 	nextID      uint64
 	subscribers map[uint64]realtimeSubscriber
 }
@@ -50,17 +50,18 @@ func (h *realtimeHub) subscribe(actor store.Actor) (<-chan domain.RealtimeEvent,
 }
 
 func (h *realtimeHub) publish(event domain.RealtimeEvent) {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	for _, subscriber := range h.subscribers {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for id, subscriber := range h.subscribers {
 		if subscriber.actor.Role != "admin" && subscriber.actor.ID != event.OwnerUserID {
 			continue
 		}
 		select {
 		case subscriber.events <- event:
 		default:
-			// The browser can replay from its cursor after reconnecting. Never let
-			// an inactive SSE client stall database event delivery for other users.
+			// Close a slow stream before it can advance past a dropped event.
+			delete(h.subscribers, id)
+			close(subscriber.events)
 		}
 	}
 }
@@ -111,7 +112,7 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor := actor(r)
-	cursor := eventCursor(r)
+	cursor, resume := eventCursor(r)
 	events, unsubscribe := s.realtime.subscribe(actor)
 	defer unsubscribe()
 
@@ -120,17 +121,28 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 
-	if cursor > 0 {
-		pending, err := s.store.ListRealtimeEvents(r.Context(), cursor, 100)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "realtime_events_unavailable", "could not load realtime events")
-			return
-		}
-		for _, event := range pending {
-			if event.ID > cursor {
+	if resume {
+		started := false
+		const batchSize = 100
+		for {
+			pending, err := s.store.ListRealtimeEvents(r.Context(), cursor, batchSize)
+			if err != nil {
+				if !started {
+					writeError(w, http.StatusInternalServerError, "realtime_events_unavailable", "could not load realtime events")
+				} else if r.Context().Err() == nil {
+					slog.Warn("realtime replay interrupted", "error", err)
+				}
+				return
+			}
+			for _, event := range pending {
 				writeRealtimeEvent(w, event)
 				cursor = event.ID
 			}
+			if len(pending) < batchSize {
+				break
+			}
+			started = true
+			flusher.Flush()
 		}
 	} else {
 		latest, err := s.store.LatestRealtimeEventID(r.Context())
@@ -139,6 +151,7 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		cursor = latest
+		_, _ = fmt.Fprintf(w, "id: %d\n\n", cursor)
 	}
 	_, _ = fmt.Fprint(w, ": connected\n\n")
 	flusher.Flush()
@@ -151,7 +164,10 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-r.Context().Done():
 			return
-		case event := <-events:
+		case event, ok := <-events:
+			if !ok {
+				return
+			}
 			if event.ID <= cursor {
 				continue
 			}
@@ -165,16 +181,16 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func eventCursor(r *http.Request) int64 {
+func eventCursor(r *http.Request) (int64, bool) {
 	value := r.Header.Get("Last-Event-ID")
 	if value == "" {
 		value = r.URL.Query().Get("after")
 	}
 	cursor, err := strconv.ParseInt(value, 10, 64)
 	if err != nil || cursor < 0 {
-		return 0
+		return 0, false
 	}
-	return cursor
+	return cursor, true
 }
 
 func writeRealtimeEvent(w http.ResponseWriter, event domain.RealtimeEvent) {
