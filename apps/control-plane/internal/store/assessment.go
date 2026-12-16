@@ -18,7 +18,22 @@ type Activation struct {
 	MedianHours *float64 `json:"medianHours"`
 }
 
+type PilotReview struct {
+	Months   int `json:"months"`
+	Eligible int `json:"eligible"`
+	Retained int `json:"retained"`
+	Missing  int `json:"missing"`
+	Owners   int `json:"owners"`
+	Due      int `json:"due"`
+	OnTime   int `json:"onTime"`
+	Days     int `json:"days"`
+}
+
 type Allowance struct {
+	Higher      int    `json:"higher"`
+	Previous    *int   `json:"previous"`
+	TopFive     int64  `json:"topFive"`
+	Volume      int64  `json:"volume"`
 	Metric      string `json:"metric"`
 	Free        int    `json:"free"`
 	Accounts    int    `json:"accounts"`
@@ -57,22 +72,67 @@ SELECT count(*) FILTER(WHERE deadline>now()), count(*) FILTER(WHERE deadline<=no
 
 // Seven distinct days above the allowance. Absent days are zero usage
 // only after confirming that the entire month's closing samples exist.
-const allowanceSQL = `WITH usage AS (
- SELECT owner_id,metric,free,count(*) FILTER(WHERE units>free) AS over_days,
- bool_or(unmapped>0) AS uncertain
+const allowanceSQL = `WITH monthly AS (
+ SELECT owner_id,metric,day>=$1::text::date AS current_month,
+ coalesce((array_agg(units ORDER BY units DESC))[7],0) AS seventh,
+ max(units) AS peak,sum(units) AS volume,bool_or(unmapped>0) AS uncertain
  FROM operations_daily d JOIN operations_closed_days USING(day)
  CROSS JOIN LATERAL (VALUES ('sites',sites),('targets',targets)) m(metric,units)
- CROSS JOIN (VALUES (1),(3),(5)) q(free)
- WHERE day>=$1::text::date AND day<$2::text::date
- GROUP BY owner_id,metric,free
+ WHERE day>=$3::text::date AND day<$2::text::date
+ GROUP BY owner_id,metric,current_month
+), ranked AS (
+ SELECT *,row_number() OVER(PARTITION BY metric,current_month ORDER BY volume DESC) AS position
+ FROM monthly
+), coverage AS (
+ SELECT count(*)=$1::text::date-$3::text::date AS complete
+ FROM operations_closed_days WHERE day>=$3::text::date AND day<$1::text::date
 )
-SELECT metric,free,count(*),count(*) FILTER(WHERE over_days>=7),
- count(*) FILTER(WHERE over_days>=7 AND EXISTS(SELECT FROM operations_daily p JOIN operations_closed_days USING(day)
+SELECT count(*) FILTER(WHERE current_month AND seventh>10),
+ CASE WHEN complete THEN count(*) FILTER(WHERE NOT current_month AND seventh>free) END,
+ coalesce(sum(volume) FILTER(WHERE current_month AND position<=5),0),
+ coalesce(sum(volume) FILTER(WHERE current_month),0),
+ metric,free,count(*) FILTER(WHERE current_month),count(*) FILTER(WHERE current_month AND seventh>free),
+ count(*) FILTER(WHERE current_month AND seventh>free AND EXISTS(
+ SELECT FROM operations_daily p JOIN operations_closed_days USING(day)
  WHERE p.owner_id=u.owner_id AND p.day<$1::text::date)),
- count(*) FILTER(WHERE over_days BETWEEN 1 AND 6),count(*) FILTER(WHERE uncertain)
- FROM usage u GROUP BY metric,free ORDER BY metric,free`
+ count(*) FILTER(WHERE current_month AND peak>free AND seventh<=free),
+ count(*) FILTER(WHERE current_month AND uncertain)
+ FROM ranked u CROSS JOIN (VALUES (1),(3),(5)) q(free) CROSS JOIN coverage
+ GROUP BY metric,free,complete HAVING bool_or(current_month) ORDER BY metric,free`
+
+// Review the entire month of first observed management only after even
+// the last possible joiner has reached day 90. Keep exits in the denominator.
+const reviewSQL = `WITH joined AS (
+ SELECT owner_id,min(day) AS first_day FROM operations_daily JOIN operations_closed_days USING(day)
+ GROUP BY owner_id
+), cohorts AS (
+ SELECT *,date_trunc('month',first_day::timestamp)::date AS month FROM joined
+)
+SELECT count(DISTINCT month),count(*),count(d.owner_id),count(*) FILTER(WHERE c.day IS NULL),
+ (SELECT count(*) FROM operations_closed_days WHERE day>=$1::text::date-90 AND day<$1::text::date)
+ FROM cohorts a LEFT JOIN operations_closed_days c ON c.day=a.first_day+90
+ LEFT JOIN operations_daily d ON d.owner_id=a.owner_id AND d.day=c.day
+ WHERE (month+interval '1 month')::date+90 <= $1::text::date`
+
+func loadReview(ctx context.Context, tx pgx.Tx, out *Operations) error {
+	r := &out.Review
+	now := out.AsOf.In(time.FixedZone("CST", 8*3600))
+	end := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	if err := tx.QueryRow(ctx, reviewSQL, end.Format(time.DateOnly)).Scan(&r.Months, &r.Eligible, &r.Retained, &r.Missing, &r.Days); err != nil {
+		return err
+	}
+	start := end.AddDate(0, 0, -90)
+	if out.Start == start.Format(time.DateOnly) && out.End == end.AddDate(0, 0, -1).Format(time.DateOnly) {
+		r.Owners, r.Due, r.OnTime = out.Owners, out.Due, out.OnTime
+		return nil
+	}
+	return tx.QueryRow(ctx, operationsPeriod, start, end).Scan(nil, nil, &r.Owners, &r.Due, &r.OnTime)
+}
 
 func loadAssessment(ctx context.Context, tx pgx.Tx, out *Operations, start, end time.Time) error {
+	if err := loadReview(ctx, tx, out); err != nil {
+		return err
+	}
 	a := &out.Activation
 	if err := tx.QueryRow(ctx, activationSQL, start, end).Scan(&a.Pending, &a.Unknown, &a.Eligible, &a.Issued, &a.Delivered, &a.Verified, &a.RenewalOnly, &a.MedianHours); err != nil {
 		return err
@@ -84,7 +144,7 @@ func loadAssessment(ctx context.Context, tx pgx.Tx, out *Operations, start, end 
 	if err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, allowanceSQL, month.Format(time.DateOnly), month.AddDate(0, 1, 0).Format(time.DateOnly))
+	rows, err := tx.Query(ctx, allowanceSQL, month.Format(time.DateOnly), month.AddDate(0, 1, 0).Format(time.DateOnly), month.AddDate(0, -1, 0).Format(time.DateOnly))
 	if err != nil {
 		return err
 	}

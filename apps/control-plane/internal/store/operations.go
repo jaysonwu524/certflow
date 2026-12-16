@@ -22,6 +22,7 @@ type DeliveryStats struct {
 }
 
 type Operations struct {
+	Review       PilotReview         `json:"review"`
 	Activation   Activation          `json:"activation"`
 	Allowances   []Allowance         `json:"allowances"`
 	Distribution []UsageBand         `json:"distribution"`

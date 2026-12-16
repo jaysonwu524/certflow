@@ -254,7 +254,30 @@ func TestOperationsAssessment(t *testing.T) {
  SELECT day,md5(n::text)::uuid,CASE WHEN n<=20 AND day<$1::text::date+7 THEN 4 WHEN n>20 AND day<$1::text::date+6 THEN 4 ELSE 1 END,6,0
  FROM operations_days CROSS JOIN generate_series(1,100) n WHERE day>=$1::text::date`, read().Cost.Month+"-01")
 	r := read()
-	if r.Activation.Verified != 1 || len(r.Allowances) != 6 || r.Allowances[1] != (store.Allowance{Metric: "sites", Free: 3, Accounts: 100, Candidates: 20, Transient: 80}) || r.Allowances[5].Candidates != 100 {
+	if r.Activation.Verified != 1 || len(r.Allowances) != 6 || r.Allowances[1].Candidates != 20 || r.Allowances[1].Transient != 80 || r.Allowances[1].Previous != nil || r.Allowances[5].Candidates != 100 {
 		t.Fatalf("wrong cohorts %+v %+v", r.Activation, r.Allowances)
+	}
+
+	// A short spike above ten stays in the first tier. Six sustained
+	// accounts are above ten, five of them dominate monthly usage.
+	month := r.Cost.Month + "-01"
+	sql(`UPDATE operations_daily SET sites=CASE WHEN owner_id=md5('6')::uuid THEN 11 ELSE 12 END
+ WHERE owner_id IN (SELECT md5(n::text)::uuid FROM generate_series(1,6) n)`)
+	sql(`UPDATE operations_daily SET sites=11 WHERE owner_id=md5('7')::uuid AND day<$1::text::date+6`, month)
+	sql(`INSERT INTO operations_days(day,sampled_at) SELECT day,(day+time '23:56') AT TIME ZONE 'Asia/Shanghai'
+ FROM (SELECT (now() AT TIME ZONE 'Asia/Shanghai')::date-n AS day FROM generate_series(1,330) n) dates ON CONFLICT DO NOTHING`)
+	sql(`INSERT INTO operations_daily(day,owner_id,sites,targets,unmapped)
+ SELECT day,md5('historical')::uuid,11,11,0 FROM operations_days
+ WHERE day<$1::text::date AND day>=($1::text::date-interval '1 month')::date`, month)
+	sql(`INSERT INTO operations_daily(day,owner_id,sites,targets,unmapped)
+ SELECT $1::text::date-n,md5(k::text)::uuid,1,1,0 FROM (VALUES(201,1),(111,1),(155,2)) x(n,k)`, month)
+	r = read()
+	p := r.Allowances[1]
+	if p.Higher != 6 || p.Previous == nil || *p.Previous != 1 || p.TopFive != int64(60*r.Cost.Days) || p.Volume <= p.TopFive || r.Review.Months != 2 || r.Review.Eligible != 2 || r.Review.Retained != 1 || r.Review.Days != 90 {
+		t.Fatalf("tiers %+v review %+v", p, r.Review)
+	}
+	sql("DELETE FROM operations_days WHERE day=$1::text::date-111", month)
+	if review := read().Review; review.Missing != 1 || review.Retained != 0 {
+		t.Fatalf("missing day %+v", review)
 	}
 }

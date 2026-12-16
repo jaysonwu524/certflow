@@ -1,6 +1,8 @@
 "use client";
 
 import { Button, Card, Chip, Input, Label, ListBox, Table, TextField } from "@heroui/react";
+import { PilotReview, type Review } from "./pilot-review";
+import { defaults, quote, type Allowance } from "./pricing";
 import { useState } from "react";
 import { useLocale } from "@/components/providers/locale-provider";
 import { SelectField } from "@/components/ui/select-field";
@@ -16,16 +18,8 @@ type Activation = {
   renewalOnly: number;
   medianHours: number | null;
 };
-type Allowance = {
-  metric: string;
-  free: number;
-  accounts: number;
-  candidates: number;
-  established: number;
-  transient: number;
-  unmapped: number;
-};
 export type AssessmentReport = {
+  review: Review;
   activation: Activation;
   allowances: Allowance[] | null;
   cost: { month: string; total: number | null; covered: number; days: number };
@@ -87,23 +81,23 @@ export function ActivationFunnel({ data: a }: { data: Activation }) {
   );
 }
 
-const defaults = { price: "39", conversion: "25", increment: "5" };
-export function PricingSimulation({ report: { allowances, cost } }: { report: AssessmentReport }) {
+export function PricingSimulation({ report: { allowances, cost, review } }: { report: AssessmentReport }) {
   const { locale } = useLocale();
   const zh = locale === "zh-CN";
   const [metric, setMetric] = useState("sites");
   const [terms, setTerms] = useState(defaults);
-  const fields = [
+  const [billing, setBilling] = useState("monthly");
+  const [model, setModel] = useState("flat");
+  const tiered = metric !== "addon" && model === "tiers";
+  const annual = billing === "annual";
+  const pricing = quote(terms, annual, tiered);
+  const fields: [keyof typeof defaults, string][] = [
     ["price", zh ? "月价（元）" : "Price / month (CNY)"],
     ["conversion", zh ? "假设转化率（%）" : "Conversion (%)"],
     ["increment", zh ? "每付费账号增量成本（元）" : "Extra cost per payer (CNY)"],
-  ] as const;
-  const valid =
-    Object.values(terms).every((v) => /^[0-9]{1,6}([.][0-9]{1,2})?$/.test(v)) &&
-    Number(terms.conversion) <= 100;
-  const price = Math.round(Number(terms.price) * 100);
-  const contribution = price - Math.round(Number(terms.increment) * 100);
-  const conversion = Math.round(Number(terms.conversion) * 100);
+  ];
+  if (tiered) fields.push(["premium", zh ? "超过 10 个的月价（元）" : "Over 10 / month (CNY)"]);
+  if (annual) fields.push(["discount", zh ? "年付减免（%）" : "Annual discount (%)"]);
   const money = (cents: number) =>
     (cents / 100).toLocaleString(locale, { style: "currency", currency: "CNY" });
   const accounts = allowances?.[0]?.accounts ?? 0;
@@ -112,12 +106,10 @@ export function PricingSimulation({ report: { allowances, cost } }: { report: As
     ["targets", zh ? "自动部署目标" : "Automatic targets"],
     ["addon", zh ? "高级服务附加包" : "Service add-on"],
   ];
-  const plans =
-    metric === "addon"
-      ? [{ free: 0, candidates: accounts, established: 0, transient: 0 }]
-      : (allowances?.filter((a) => a.metric === metric) ?? []);
-  const scenarios = [{ free: -1, candidates: 0 }, ...plans].map((row) => {
-    const expected = (row.candidates * conversion) / 10000;
+  const monthly = allowances?.filter((a) => a.metric === metric) ?? [];
+  const plans = metric === "addon" ? [{ free: 0, candidates: accounts, higher: 0 }] : monthly;
+  const scenarios = [{ free: -1, candidates: 0, higher: 0 }, ...plans].map((row) => {
+    const estimate = pricing?.project(row.candidates, row.higher, cost.total);
     return {
       label:
         row.free === -1
@@ -132,203 +124,302 @@ export function PricingSimulation({ report: { allowances, cost } }: { report: As
               ? "免费 " + row.free + " 个"
               : row.free + " included",
       candidates: row.candidates,
-      payers: expected.toLocaleString(locale, { maximumFractionDigits: 2 }),
-      revenue: money(Math.round(expected * price)),
-      net: cost.total == null ? "—" : money(Math.round(expected * contribution) - cost.total),
+      payers: estimate?.expected.toLocaleString(locale, { maximumFractionDigits: 2 }),
+      revenue: estimate ? money(estimate.revenue) : "—",
+      net: estimate?.net == null ? "—" : money(estimate.net),
+      estimate,
+      upper: tiered ? row.higher : 0,
     };
   });
-  const needed = cost.total != null && contribution > 0 ? Math.ceil(cost.total / contribution) : null;
+  const usage = monthly[0];
+  const needed = pricing?.project(1, 0, cost.total).needed;
   return (
-    <Card className="flow-panel flow-stack">
-      <div className="flow-heading">
-        <div>
-          <h2>{zh ? "付费方案试算" : "Pricing simulator"}</h2>
-          <small>
-            {cost.month} · {zh ? "上月托管账号 " : "Managed last month "}
-            {allowances == null ? "—" : accounts}
-          </small>
-        </div>
-        <Chip color="accent" variant="soft">
-          {zh ? "仅试算" : "Simulation only"}
-        </Chip>
-      </div>
-      {accounts ? (
-        <>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <SelectField label={zh ? "计价方式" : "Model"} value={metric} onChange={setMetric}>
-              {options.map(([id, label]) => (
-                <ListBox.Item key={id} id={id} textValue={label}>
-                  {label}
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
-              ))}
-            </SelectField>
-            {fields.map(([key, title]) => (
-              <TextField
-                key={key}
-                inputMode="decimal"
-                maxLength={9}
-                value={terms[key]}
-                onChange={(value) => setTerms({ ...terms, [key]: value })}
-              >
-                <Label>{title}</Label>
-                <Input />
-              </TextField>
-            ))}
-          </div>
-          <div className="flow-heading">
+    <>
+      <Card className="flow-panel flow-stack">
+        <div className="flow-heading">
+          <div>
+            <h2>{zh ? "付费方案试算" : "Pricing simulator"}</h2>
             <small>
-              {zh
-                ? "初始参数来自演示算例。增量成本包含额外支持与支付费用。"
-                : "Defaults are illustrative. Extra costs include support and payment fees."}
+              {cost.month} · {zh ? "上月托管账号 " : "Managed last month "}
+              {allowances == null ? "—" : accounts}
             </small>
-            <Button
-              size="sm"
-              variant="secondary"
-              onPress={() => {
-                setTerms(defaults);
-                setMetric("sites");
-              }}
-            >
-              {zh ? "重置假设" : "Reset"}
-            </Button>
           </div>
-          {valid ? (
-            <>
-              <div className="grid gap-3 lg:hidden">
-                {scenarios.map((row) => (
-                  <Card key={row.label} className="grid gap-2 p-3" variant="secondary">
-                    <div className="flex items-center justify-between gap-2">
-                      <strong>{row.label}</strong>
-                      <small>
-                        {zh ? "月余额 " : "Net "}
-                        <b>{row.net}</b>
-                      </small>
-                    </div>
-                    <small>
-                      {zh ? "候选 " : "Candidates "}
-                      {row.candidates} · {zh ? "预计付费 " : "Expected payers "}
-                      {row.payers} · {zh ? "月收入 " : "Revenue "}
-                      {row.revenue}
-                    </small>
-                  </Card>
+          <Chip color="accent" variant="soft">
+            {zh ? "仅试算" : "Simulation only"}
+          </Chip>
+        </div>
+        {accounts ? (
+          <>
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              <SelectField label={zh ? "计价方式" : "Model"} value={metric} onChange={setMetric}>
+                {options.map(([id, label]) => (
+                  <ListBox.Item key={id} id={id} textValue={label}>
+                    {label}
+                    <ListBox.ItemIndicator />
+                  </ListBox.Item>
                 ))}
-              </div>
-              <div className="hidden lg:block">
-                <Table variant="secondary">
-                  <Table.ScrollContainer>
-                    <Table.Content aria-label={zh ? "方案对比" : "Scenario comparison"}>
-                      <Table.Header>
-                        <Table.Column isRowHeader>{zh ? "方案" : "Plan"}</Table.Column>
-                        <Table.Column>{zh ? "候选账号" : "Candidates"}</Table.Column>
-                        <Table.Column>{zh ? "预计付费账号" : "Expected payers"}</Table.Column>
-                        <Table.Column>{zh ? "预计月收入" : "Revenue"}</Table.Column>
-                        <Table.Column>{zh ? "预计月余额" : "Net balance"}</Table.Column>
-                      </Table.Header>
-                      <Table.Body>
-                        {scenarios.map((row) => (
-                          <Table.Row key={row.label}>
-                            <Table.Cell>{row.label}</Table.Cell>
-                            <Table.Cell>{row.candidates}</Table.Cell>
-                            <Table.Cell>{row.payers}</Table.Cell>
-                            <Table.Cell>{row.revenue}</Table.Cell>
-                            <Table.Cell>{row.net}</Table.Cell>
-                          </Table.Row>
-                        ))}
-                      </Table.Body>
-                    </Table.Content>
-                  </Table.ScrollContainer>
-                </Table>
-              </div>
-              <div className="flow-heading">
-                <strong>
-                  {cost.total == null
-                    ? zh
-                      ? "补录成本后可计算盈亏平衡点"
-                      : "Enter costs to calculate break-even"
-                    : needed == null
+              </SelectField>
+              {metric !== "addon" && (
+                <SelectField label={zh ? "付费档位" : "Pricing tiers"} value={model} onChange={setModel}>
+                  {["flat", "tiers"].map((v, i) => {
+                    const name = i
                       ? zh
-                        ? "每个付费账号的净贡献未转正"
-                        : "Non-positive contribution per payer"
+                        ? "两档 · 以 10 为界"
+                        : "Two tiers · split at 10"
                       : zh
-                        ? "盈亏平衡至少需要 " + needed + " 个付费账号"
-                        : "Break-even requires " + needed + " paying accounts"}
-                </strong>
-                <small>
-                  {zh ? "上月服务成本 " : "Service costs "}
-                  {cost.total == null ? "—" : money(cost.total)}
-                </small>
-              </div>
-              {metric !== "addon" ? (
-                <Expandable title={zh ? "查看候选账号构成" : "Candidate breakdown"}>
-                  {plans.map((p) => (
-                    <div className="flow-row" key={p.free}>
-                      <div>
-                        {zh ? "免费 " + p.free + " 个" : p.free + " included"}
+                        ? "单档"
+                        : "Single tier";
+                    return (
+                      <ListBox.Item key={v} id={v} textValue={name}>
+                        {name}
+                        <ListBox.ItemIndicator />
+                      </ListBox.Item>
+                    );
+                  })}
+                </SelectField>
+              )}
+              <SelectField label={zh ? "付费周期" : "Billing cycle"} value={billing} onChange={setBilling}>
+                {["monthly", "annual"].map((v, i) => {
+                  const name = i ? (zh ? "年付" : "Annual") : zh ? "月付" : "Monthly";
+                  return (
+                    <ListBox.Item key={v} id={v} textValue={name}>
+                      {name}
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                  );
+                })}
+              </SelectField>
+              {fields.map(([key, title]) => (
+                <TextField
+                  key={key}
+                  inputMode="decimal"
+                  maxLength={9}
+                  value={terms[key]}
+                  onChange={(value) => setTerms({ ...terms, [key]: value })}
+                >
+                  <Label>{title}</Label>
+                  <Input />
+                </TextField>
+              ))}
+            </div>
+            <div className="flow-heading">
+              <small>
+                {zh
+                  ? "初始参数来自演示算例。增量成本包含额外支持与支付费用。"
+                  : "Defaults are illustrative. Extra costs include support and payment fees."}
+              </small>
+              <Button
+                size="sm"
+                variant="secondary"
+                onPress={() => {
+                  setTerms(defaults);
+                  setModel("flat");
+                  setBilling("monthly");
+                  setMetric("sites");
+                }}
+              >
+                {zh ? "重置假设" : "Reset"}
+              </Button>
+            </div>
+            {pricing ? (
+              <>
+                {annual && (
+                  <small>
+                    {zh ? "年付金额 " : "Annual invoice "}
+                    {money(pricing.base)}
+                    {tiered ? " / " + money(pricing.high) : ""}
+                    {zh ? "，下表按 12 个月分摊。" : " · allocated across 12 months."}
+                  </small>
+                )}
+                <div className="grid gap-3 lg:hidden">
+                  {scenarios.map((row) => (
+                    <Card key={row.label} className="grid gap-2 p-3" variant="secondary">
+                      <div className="flex items-center justify-between gap-2">
+                        <strong>{row.label}</strong>
                         <small>
-                          {zh
-                            ? "此前已托管 " +
-                              p.established +
-                              " 个 · 上月首次观测 " +
-                              (p.candidates - p.established) +
-                              " 个 · 短期超额已排除 " +
-                              p.transient +
-                              " 个"
-                            : "Previously managed " +
-                              p.established +
-                              " · First observed " +
-                              (p.candidates - p.established) +
-                              " · Briefly over limit " +
-                              p.transient}
+                          {zh ? "月余额 " : "Net "}
+                          <b>{row.net}</b>
                         </small>
                       </div>
-                      <strong>
-                        {(p.candidates / accounts).toLocaleString(locale, {
-                          style: "percent",
-                          maximumFractionDigits: 1,
-                        })}
-                      </strong>
+                      <small>
+                        {zh ? "候选 " : "Candidates "}
+                        {row.candidates} · {zh ? "预计付费 " : "Expected payers "}
+                        {row.payers} · {zh ? "月收入 " : "Revenue "}
+                        {row.revenue}
+                      </small>
+                    </Card>
+                  ))}
+                </div>
+                <div className="hidden lg:block">
+                  <Table variant="secondary">
+                    <Table.ScrollContainer>
+                      <Table.Content aria-label={zh ? "方案对比" : "Scenario comparison"}>
+                        <Table.Header>
+                          <Table.Column isRowHeader>{zh ? "方案" : "Plan"}</Table.Column>
+                          <Table.Column>{zh ? "候选账号" : "Candidates"}</Table.Column>
+                          <Table.Column>{zh ? "预计付费账号" : "Expected payers"}</Table.Column>
+                          <Table.Column>{zh ? "预计月收入" : "Revenue"}</Table.Column>
+                          <Table.Column>{zh ? "预计月余额" : "Net balance"}</Table.Column>
+                        </Table.Header>
+                        <Table.Body>
+                          {scenarios.map((row) => (
+                            <Table.Row key={row.label}>
+                              <Table.Cell>{row.label}</Table.Cell>
+                              <Table.Cell>{row.candidates}</Table.Cell>
+                              <Table.Cell>{row.payers}</Table.Cell>
+                              <Table.Cell>{row.revenue}</Table.Cell>
+                              <Table.Cell>{row.net}</Table.Cell>
+                            </Table.Row>
+                          ))}
+                        </Table.Body>
+                      </Table.Content>
+                    </Table.ScrollContainer>
+                  </Table>
+                </div>
+                <div className="flow-heading">
+                  <strong>
+                    {cost.total == null
+                      ? zh
+                        ? "补录成本后可计算盈亏平衡点"
+                        : "Enter costs to calculate break-even"
+                      : tiered
+                        ? zh
+                          ? "按各方案的候选档位比例估算盈亏平衡"
+                          : "Break-even uses each plan’s tier mix"
+                        : needed == null
+                          ? zh
+                            ? "每个付费账号的净贡献未转正"
+                            : "Non-positive contribution per payer"
+                          : zh
+                            ? "盈亏平衡至少需要 " + needed + " 个付费账号"
+                            : "Break-even requires " + needed + " paying accounts"}
+                  </strong>
+                  <small>
+                    {zh ? "上月服务成本 " : "Service costs "}
+                    {cost.total == null ? "—" : money(cost.total)}
+                  </small>
+                </div>
+                <div className="flow-stack">
+                  <div className="flow-heading">
+                    <h2>{zh ? "大客户影响" : "Concentration"}</h2>
+                    {usage && (
+                      <small>
+                        {zh ? "前五大账号用量占比 " : "Top five usage share "}
+                        {usage.volume
+                          ? (usage.topFive / usage.volume).toLocaleString(locale, {
+                              style: "percent",
+                              maximumFractionDigits: 1,
+                            })
+                          : "—"}
+                      </small>
+                    )}
+                  </div>
+                  {scenarios.slice(1).map((row) => (
+                    <div key={row.label} className="flow-row">
+                      <div>
+                        {row.label}
+                        <small>
+                          {tiered
+                            ? zh
+                              ? "基础档 " +
+                                (row.candidates - row.upper) +
+                                " 个 · 高档 " +
+                                row.upper +
+                                " 个 · "
+                              : "Base " + (row.candidates - row.upper) + " · Upper " + row.upper + " · "
+                            : ""}
+                          {zh ? "盈亏平衡 " : "Break-even "}
+                          {row.estimate?.needed == null
+                            ? "—"
+                            : row.estimate.needed + (zh ? " 个" : " payers")}
+                        </small>
+                      </div>
+                      <div className="text-right">
+                        <small>{zh ? "移除最高价候选后月余额" : "Net without one top payer"}</small>
+                        <strong>
+                          {row.estimate?.withoutLargest == null ? "—" : money(row.estimate.withoutLargest)}
+                        </strong>
+                      </div>
                     </div>
                   ))}
-                </Expandable>
-              ) : null}
-              <small>
-                {metric === "addon"
-                  ? zh
-                    ? "附加包以全部托管账号为潜在受众，需求尚待访谈验证。"
-                    : "The add-on assumes all managed accounts are potential buyers. Demand is unverified."
-                  : zh
-                    ? "上月至少 7 天超过免费额度才计入候选。"
-                    : "Accounts must exceed the limit on at least 7 days. "}
-                {metric === "sites" && allowances?.[0]?.unmapped
-                  ? zh
-                    ? "有 " + allowances[0].unmapped + " 个账号含未映射目标，网站用量可能偏低。"
-                    : allowances[0].unmapped + " accounts have unmapped targets. "
-                  : ""}
+                  <small>
+                    {zh
+                      ? "用量按上月逐日累加。移除一名最高价候选时，基线成本保持不变。分档取第 7 高的日用量。"
+                      : "Usage sums daily counts. Removing one highest-priced candidate keeps baseline costs fixed. Tier assignment uses the seventh-highest day."}
+                  </small>
+                </div>
+                {metric !== "addon" ? (
+                  <Expandable title={zh ? "查看候选账号构成" : "Candidate breakdown"}>
+                    {monthly.map((p) => (
+                      <div className="flow-row" key={p.free}>
+                        <div>
+                          {zh ? "免费 " + p.free + " 个" : p.free + " included"}
+                          <small>
+                            {zh
+                              ? "此前已托管 " +
+                                p.established +
+                                " 个 · 上月首次观测 " +
+                                (p.candidates - p.established) +
+                                " 个 · 短期超额已排除 " +
+                                p.transient +
+                                " 个"
+                              : "Previously managed " +
+                                p.established +
+                                " · First observed " +
+                                (p.candidates - p.established) +
+                                " · Briefly over limit " +
+                                p.transient}
+                          </small>
+                        </div>
+                        <strong>
+                          {(p.candidates / accounts).toLocaleString(locale, {
+                            style: "percent",
+                            maximumFractionDigits: 1,
+                          })}
+                        </strong>
+                      </div>
+                    ))}
+                  </Expandable>
+                ) : null}
+                <small>
+                  {metric === "addon"
+                    ? zh
+                      ? "附加包以全部托管账号为潜在受众，需求尚待访谈验证。"
+                      : "The add-on assumes all managed accounts are potential buyers. Demand is unverified."
+                    : zh
+                      ? "上月至少 7 天超过免费额度才计入候选。"
+                      : "Accounts must exceed the limit on at least 7 days. "}
+                  {metric === "sites" && allowances?.[0]?.unmapped
+                    ? zh
+                      ? "有 " + allowances[0].unmapped + " 个账号含未映射目标，网站用量可能偏低。"
+                      : allowances[0].unmapped + " accounts have unmapped targets. "
+                    : ""}
+                  {zh
+                    ? "预计人数按期望值计算，不会生成订单或改变权益。"
+                    : "Expected counts may be fractional. Simulation does not create orders or change access."}
+                </small>
+              </>
+            ) : (
+              <small role="alert">
                 {zh
-                  ? "预计人数按期望值计算，不会生成订单或改变权益。"
-                  : "Expected counts may be fractional. Simulation does not create orders or change access."}
+                  ? "请输入非负金额，最多两位小数。高档月价不得低于基础档，百分比为 0 到 100。"
+                  : "Use nonnegative prices with up to two decimals. Upper price must be at least the base. Percentages range from 0 to 100."}
               </small>
-            </>
-          ) : (
-            <small role="alert">
-              {zh
-                ? "请输入非负金额，最多两位小数，转化率为 0 到 100。"
-                : "Use nonnegative amounts with up to two decimals and conversion between 0 and 100."}
-            </small>
-          )}
-        </>
-      ) : (
-        <small>
-          {allowances == null
-            ? zh
-              ? "上月快照覆盖 " + cost.covered + " / " + cost.days + " 天，待完整月份后试算。"
-              : "Waiting for a complete month. Days covered " + cost.covered + " / " + cost.days
-            : zh
-              ? "上月没有托管账号，暂无可试算样本。"
-              : "No managed accounts last month."}
-        </small>
-      )}
-    </Card>
+            )}
+          </>
+        ) : (
+          <small>
+            {allowances == null
+              ? zh
+                ? "上月快照覆盖 " + cost.covered + " / " + cost.days + " 天，待完整月份后试算。"
+                : "Waiting for a complete month. Days covered " + cost.covered + " / " + cost.days
+              : zh
+                ? "上月没有托管账号，暂无可试算样本。"
+                : "No managed accounts last month."}
+          </small>
+        )}
+      </Card>
+      <PilotReview review={review} plans={monthly} profitable={pricing?.profitable ?? null} />
+    </>
   );
 }
