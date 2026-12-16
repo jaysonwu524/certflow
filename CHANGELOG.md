@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Certificate workspace with guided issuance, site health, scoped retries, ALB takeover and activity history. Existing certificate and automation links remain available.
+- Delivery plans for Aliyun CDN, DCDN and OSS custom domains, a gated 1Panel workflow, chat notifications, an independent watchdog and read-only Linux agent checks.
+- Administrator reports for activation, retention, delivery quality, incidents and sampled managed account changes. Cost and pricing scenarios do not charge users.
+
+### Fixed
+- Replay queued events past the first 100 updates and reconnect slow consumers before the stream skips an event.
+
+### Upgrade
+- Upgrade both services together from v1.1.2. Back up PostgreSQL and retain the encryption key before migrations 028–045. See the [upgrade and restore guide](docs/operations/upgrade-v2.md).
+
 ## [1.1.2] - 2026-12-15
 
 ### Fixed
