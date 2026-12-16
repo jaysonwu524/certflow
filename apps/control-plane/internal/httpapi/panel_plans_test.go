@@ -16,6 +16,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/regenbio/certflow/apps/control-plane/internal/cryptobox"
 	"github.com/regenbio/certflow/apps/control-plane/internal/id"
+	"github.com/regenbio/certflow/apps/control-plane/internal/onepanel"
 	"github.com/regenbio/certflow/apps/control-plane/internal/store"
 	"github.com/regenbio/certflow/apps/control-plane/internal/testdb"
 )
@@ -303,4 +305,17 @@ func TestPanelPlanFlow(t *testing.T) {
 	}
 	action(p, "stop", "stopped")
 	call(user, "panels/"+panel, `{"action":"remove","revision":3}`, 204)
+}
+
+func TestPanelDefaultHTTPSAliases(t *testing.T) {
+	site := onepanel.Site{Protocol: "HTTPS", Status: "Running", Domains: []onepanel.Domain{
+		{Name: "app.example.org", Port: 443, SSL: true}, {Name: "alias.example.org", Port: 80}, {Name: "app.example.org", Port: 80},
+	}}
+	if !slices.Equal(panelHosts(site), []string{"alias.example.org", "app.example.org"}) {
+		t.Fatal("missing implicit HTTPS alias")
+	}
+	site.Domains[1].Port = 8090
+	if len(panelHosts(site)) != 0 {
+		t.Fatal("unconfirmed custom listener")
+	}
 }

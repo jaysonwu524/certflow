@@ -10,6 +10,7 @@ import (
 )
 
 type Config struct {
+	PanelWriteIDs string
 	Addr          string
 	DatabaseURL   string
 	EncryptionKey string
@@ -21,6 +22,7 @@ type Config struct {
 
 func Load() (Config, error) {
 	config := Config{
+		PanelWriteIDs: os.Getenv("CERTFLOW_1PANEL_WRITE_IDS"),
 		Addr:          valueOrDefault("CERTFLOW_ADDR", ":8080"),
 		DatabaseURL:   valueOrDefault("DATABASE_URL", "postgres://certflow:certflow@localhost:5432/certflow?sslmode=disable"),
 		EncryptionKey: strings.TrimSpace(os.Getenv("CERTFLOW_ENCRYPTION_KEY")),

@@ -1,5 +1,5 @@
 // Package onepanel reads website and certificate metadata from 1Panel v2.
-// No operations in this adapter modify a panel or import its keys.
+// Website delivery is isolated from inventory and never imports panel keys.
 package onepanel
 
 import (
@@ -53,6 +53,7 @@ type Certificate struct {
 	Status      string     `json:"status"`
 	Expiry      *time.Time `json:"expireDate"`
 	AutoRenew   *bool      `json:"autoRenew"`
+	LeafExpiry  *time.Time `json:"leafExpiry,omitempty"`
 	Fingerprint string     `json:"fingerprint,omitempty"`
 	PushNode    *bool      `json:"pushNode"`
 	Nodes       string     `json:"nodes,omitempty"`
@@ -72,8 +73,10 @@ type remoteCertificate struct {
 func (r remoteCertificate) metadata() Certificate {
 	c := r.Certificate
 	c.Fingerprint = ""
+	c.LeafExpiry = nil
 	if block, _ := pem.Decode([]byte(r.PEM)); block != nil && block.Type == "CERTIFICATE" {
 		if leaf, err := x509.ParseCertificate(block.Bytes); err == nil {
+			c.LeafExpiry = &leaf.NotAfter
 			c.Fingerprint = fmt.Sprintf("%x", sha256.Sum256(leaf.Raw))
 		}
 	}
@@ -95,7 +98,7 @@ type client struct {
 
 var errResponse = errors.New("incomplete panel response")
 
-func (c *client) read(ctx context.Context, path, body string, out any) error {
+func (c *client) request(ctx context.Context, path, body string, out any) error {
 	method := http.MethodPost
 	if body == "" {
 		method = http.MethodGet
@@ -123,12 +126,17 @@ func (c *client) read(ctx context.Context, path, body string, out any) error {
 		Code int `json:"code"`
 		Data any `json:"data"`
 	}
-	envelope.Data = out
+	if out != nil {
+		envelope.Data = out
+	} else {
+		// A mutation may echo the SSL object. Discard its fields.
+		envelope.Data = &struct{}{}
+	}
 	// Limit the decompressed bytes per response and across the full snapshot.
 	budget := min(c.remaining, 4<<20)
 	limited := &io.LimitedReader{R: res.Body, N: budget}
 	dec := json.NewDecoder(limited)
-	if dec.Decode(&envelope) != nil || envelope.Code != 200 || envelope.Data == nil || dec.Decode(&struct{}{}) != io.EOF || limited.N == 0 {
+	if dec.Decode(&envelope) != nil || envelope.Code != 200 || (out != nil && envelope.Data == nil) || dec.Decode(&struct{}{}) != io.EOF || limited.N == 0 {
 		return errResponse
 	}
 	c.remaining -= budget - limited.N
@@ -146,7 +154,7 @@ func pages[T any](ctx context.Context, c *client, path, order string, identity f
 			Items []T  `json:"items"`
 		}
 		body := fmt.Sprintf(`{"page":%d,"pageSize":%d,"orderBy":%q,"order":"ascending"}`, page, size, order)
-		if err := c.read(ctx, path, body, &data); err != nil || data.Total == nil {
+		if err := c.request(ctx, path, body, &data); err != nil || data.Total == nil {
 			return nil, errResponse
 		}
 		if page == 1 {
@@ -195,7 +203,7 @@ func Discover(ctx context.Context, transport http.RoundTripper, origin string, k
 			return Snapshot{}, "sites"
 		}
 		var names []Domain
-		if c.read(ctx, "domains/"+strconv.FormatInt(site.ID, 10), "", &names) != nil || names == nil || len(names) > 1024 {
+		if c.request(ctx, "domains/"+strconv.FormatInt(site.ID, 10), "", &names) != nil || names == nil || len(names) > 1024 {
 			return Snapshot{}, "domains"
 		}
 		for _, d := range names {

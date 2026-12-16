@@ -184,8 +184,10 @@ export default function Servers() {
               </Alert>
             )}
             <small>
-              {zh ? "只读 · 最近完整读取" : "Read only · Last complete check"}{" "}
+              {zh ? "清单只读 · 最近完整读取" : "Read only · Last complete check"}{" "}
               {formatDateTime(panel.checked, locale)}
+              <br />
+              {zh ? "连接 ID" : "Connection ID"} · <code>{panel.id}</code>
               <br />
               {zh
                 ? "按需刷新面板配置，不触发续签、部署或重载。公网生效情况尚未验证。"

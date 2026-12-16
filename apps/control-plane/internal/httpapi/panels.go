@@ -156,11 +156,14 @@ func (s *Server) panelAction(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) readPanel(ctx context.Context, origin string, key []byte) (onepanel.Snapshot, string) {
+	return onepanel.Discover(ctx, s.panelClientTransport(), origin, key)
+}
+func (s *Server) panelClientTransport() http.RoundTripper {
 	transport := s.panelTransport
 	if transport == nil {
 		transport = &http.Transport{DialContext: panelDial, TLSHandshakeTimeout: 8 * time.Second}
 	}
-	return onepanel.Discover(ctx, transport, origin, key)
+	return transport
 }
 
 func panelReadError(w http.ResponseWriter, step string) {

@@ -41,12 +41,23 @@ func (s *Store) SavePanel(ctx context.Context, p Panel, ciphertext []byte) (bool
  VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(owner_id,origin) DO NOTHING`, p.ID, actorID(ctx), p.Name, p.Origin, ciphertext, p.Snapshot)
 		return tag.RowsAffected() == 1, err
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE panel_connections SET revision=revision+1,attempted_at=now(),failed_step=$4,
+	var saved bool
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if ciphertext != nil {
+			if _, err := tx.Exec(ctx, `SELECT id FROM panel_connections WHERE id=$1 AND owner_id=$2 FOR UPDATE`, p.ID, actorID(ctx)); err != nil {
+				return err
+			}
+		}
+		tag, err := tx.Exec(ctx, `UPDATE panel_connections SET revision=revision+1,attempted_at=now(),failed_step=$4,
  checked_at=CASE WHEN $4='' THEN now() ELSE checked_at END,
  snapshot=CASE WHEN $4='' THEN $5::jsonb ELSE snapshot END,
  key_ciphertext=coalesce($6,key_ciphertext),key_version=key_version+CASE WHEN $6 IS NULL THEN 0 ELSE 1 END
- WHERE owner_id=$1 AND id=$2 AND revision=$3`, actorID(ctx), p.ID, p.Revision, p.FailedStep, p.Snapshot, ciphertext)
-	return tag.RowsAffected() == 1, err
+ WHERE owner_id=$1 AND id=$2 AND revision=$3
+ AND ($6::bytea IS NULL OR NOT EXISTS(SELECT FROM panel_plans WHERE panel_id=$2 AND (reason='sending' OR following)))`, actorID(ctx), p.ID, p.Revision, p.FailedStep, p.Snapshot, ciphertext)
+		saved = tag.RowsAffected() == 1
+		return err
+	})
+	return saved, err
 }
 
 func (s *Store) RemovePanel(ctx context.Context, id string, revision int64) (bool, error) {

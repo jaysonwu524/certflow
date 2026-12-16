@@ -31,6 +31,9 @@ func (s *Server) listPanelPlans(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	for i := range plans {
+		plans[i].Writable = s.panelWriteIDs[plans[i].Panel] && plans[i].Scope.HTTPS != nil
+	}
 	writeJSON(w, 200, map[string]any{"plans": plans, "certificates": choices})
 }
 
@@ -40,11 +43,13 @@ func panelHosts(site onepanel.Site) []string {
 	}
 	var hosts []string
 	for _, d := range site.Domains {
-		if !d.SSL {
-			continue
+		// 1Panel also adds the default HTTPS listener for port 80.
+		// Include all aliases in coverage, even when only HTTP is listed.
+		if !d.SSL && d.Port != 80 {
+			return nil
 		}
 		host := strings.TrimSuffix(strings.ToLower(d.Name), ".")
-		if d.Port != 443 || !validSiteHostname(host) {
+		if (d.SSL && d.Port != 443) || !validSiteHostname(host) {
 			return nil
 		}
 		hosts = append(hosts, host)
@@ -187,9 +192,17 @@ func (s *Server) panelPlanAction(w http.ResponseWriter, r *http.Request) {
 			conflict()
 			return
 		}
+		result.Writable = s.panelWriteIDs[result.Panel] && result.Scope.HTTPS != nil
 		writeJSON(w, 200, result)
 	}
 	switch in.Action {
+	case "deploy", "restore", "enableFollow", "readback":
+		if !in.SameOrigin || (in.Action != "readback" && !in.Acknowledge) {
+			invalid()
+			return
+		}
+		s.panelDeliveryAction(w, r, p, in.Action)
+		return
 	case "preview":
 	case "confirm":
 		if p.State != "preview" {
@@ -208,7 +221,7 @@ func (s *Server) panelPlanAction(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	case "check", "handoff":
-		if p.State == "preview" || p.State == "review" || (in.Action == "handoff" && (p.State != "verified" || p.Mode != "follow")) {
+		if p.State == "preview" || p.State == "review" || p.Reason == "restored" || (in.Action == "handoff" && (p.State != "verified" || p.Mode != "follow")) {
 			conflict()
 			return
 		}
@@ -281,12 +294,19 @@ func (s *Server) panelPlanAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if p.Mode != "observe" && (p.Scope.HTTPS != nil || (in.Action == "preview" && s.panelWriteIDs[p.Panel])) {
+		cfg, err := onepanel.ReadHTTPS(ctx, s.panelClientTransport(), origin, key, p.SiteID, *current.Scope.Source)
+		if err == nil {
+			current.Scope.HTTPS = &cfg
+		}
+	}
 	if in.Action == "preview" {
 		preview, err := s.store.PreviewPanel(ctx, current)
 		if err != nil {
 			conflict()
 			return
 		}
+		preview.Writable = preview.Scope.HTTPS != nil
 		preview.Reason = panelBlocker(preview)
 		writeJSON(w, 200, preview)
 		return
@@ -304,7 +324,14 @@ func (s *Server) panelPlanAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	probeCtx, done := context.WithTimeout(ctx, 12*time.Second)
-	reason := s.verifyPanelOrigin(probeCtx, p)
+	reason := ""
+	if p.Delivery != nil && p.Delivery.Result == "applied" {
+		if !s.samplePanel(probeCtx, &p, p.Scope.Target.Fingerprint) {
+			reason = "origin"
+		}
+	} else {
+		reason = s.verifyPanelOrigin(probeCtx, p)
+	}
 	done()
 	if reason != "" {
 		transition("pending", reason)

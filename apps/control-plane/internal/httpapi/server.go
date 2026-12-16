@@ -39,6 +39,9 @@ import (
 )
 
 type Server struct {
+	panelWriteIDs  map[string]bool
+	panelRoots     *x509.CertPool
+	panelSample    func(context.Context, string, string, string) store.Layer
 	panelTransport http.RoundTripper
 	panelProbe     func(context.Context, string, string, string) bool
 	store          *store.Store

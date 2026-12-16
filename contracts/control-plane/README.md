@@ -77,7 +77,7 @@ Successful refresh and rotation return the connection ID. Duplicate, unavailable
 
 ### 1Panel website plans
 
-Migration 036 adds connection key generations and website plans. All actions are scoped to the signed-in user, including administrators. No action schedules deployment, changes a renewal policy or writes to 1Panel.
+Migration 036 adds connection key generations and website plans. All actions are scoped to the signed-in user, including administrators. Existing plans and new connections default to read-only. Preview, confirmation and handoff do not authorize deployment.
 
 GET /api/v1/panel-plans reads local data only and returns `certificates` (choices with `id`, `name`, `domains`) and `plans` (including stopped plans, excluding previews). Each plan includes `id`, `revision`, `panel`, `origin`, `siteId`, `mode`, `certificate`, `version`, `scope`, `state`, `reason`, `updated`, `verified`, `expires` and `stale`. Expiry applies to previews. The scope captures the selected site, other sites sharing the binding, original certificate metadata and optional target. The original fingerprint is computed from the public leaf. A stale record needs a new check. Stored results do not imply continuous monitoring.
 
@@ -91,3 +91,18 @@ POST /api/v1/panel-plans/{id} requires the latest `revision` and one action. Suc
 - `pause` keeps the reservation and clears verification. `stop` releases it and retains the snapshot until connection removal. Neither contacts the panel. Stop all live plans before removing a connection or deleting the referenced certificate.
 
 A changed scope or failed read during check or handoff returns a plan in `review` with reason `changed` or `read`. Stop and preview again. Expired previews, stale revisions, invalid transitions and conflicting reservations return 409. Invalid input, missing acknowledgments and unsupported previews return 422.
+
+### 1Panel website delivery
+
+Migration 037 adds `writable` (computed per connection and captured HTTPS configuration), `following` and `delivery` to the plan response. The control plane reads a comma-separated list of approved connection UUIDs from `CERTFLOW_1PANEL_WRITE_IDS`. There is no wildcard. On approved connections a fresh non-observation preview reads the per-site HTTPS settings from 1Panel v2.6.1 and pins them to the scope. Missing or unsupported settings leave the plan read-only. HTTP aliases on port 80 also require certificate coverage because the panel can serve them on the default HTTPS listener.
+
+POST /api/v1/panel-plans/{id} supports these additional actions with the current `revision` and `sameOrigin` set to true. All except `readback` also require `acknowledge` set to true and an approved connection. Requests contain no key material or operator-supplied destination addresses.
+
+- `deploy` accepts a pending manual or follow plan requiring a separate binding. Rechecks the original scope, HTTPS settings, current certificate version, trusted chain, private key match and origin. Sends one site-specific manual import. An independent matching binding only needs a check.
+- `enableFollow` rechecks an acknowledged follow plan before enabling future delivery. A minute-based worker considers only newer versions from successful renewal executions for the same certificate. A rollback, failed preflight or external edit requires review. Pause and stop clear authorization. Enabling delivery again requires a fresh check and handoff.
+- `restore` explicitly requests the previous binding from the latest applied delivery. Requires the prior asset to be unexpired and intact, the current panel scope unchanged, and the origin to serve the current or previous leaf. It posts the old ID without any private key. On verified restoration the plan is paused and must be stopped before a new preview.
+- `readback` is available for an uncertain attempt. It reads the panel and samples HTTPS without replaying a write. Readback never re-enables automatic delivery.
+
+Each mutation commits an attempt before dispatch. The plan revision changes at reservation and again at completion. Refresh the list after any client timeout. A pending attempt blocks competing actions. After three minutes a stranded attempt becomes unconfirmed. The `delivery` receipt includes the action, previous scope, observed panel certificate ID, whether a success response arrived, result, check time and per-host origin and public TLS layers. A positive response alone does not establish successful activation. Public differences are separate from origin failures. A 200 response may report pending or review. Check state, reason and receipt. Failures use the existing certificate incident channel.
+
+The upstream operation may rewrite panel-managed HTTPS directives and reload OpenResty. It has no conditional update token. Concurrent external writes between the final read and the panel update remain possible.

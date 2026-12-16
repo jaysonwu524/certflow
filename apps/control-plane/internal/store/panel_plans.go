@@ -14,10 +14,11 @@ import (
 )
 
 type PanelScope struct {
-	Shared []onepanel.Site       `json:"shared"`
-	Site   onepanel.Site         `json:"site"`
-	Source *onepanel.Certificate `json:"source"`
-	Target *PanelTarget          `json:"target"`
+	HTTPS  *onepanel.HTTPSSettings `json:"https,omitempty"`
+	Shared []onepanel.Site         `json:"shared"`
+	Site   onepanel.Site           `json:"site"`
+	Source *onepanel.Certificate   `json:"source"`
+	Target *PanelTarget            `json:"target"`
 }
 
 // The unit of authorization is one website. Other consumers of a shared
@@ -57,22 +58,25 @@ type PanelTarget struct {
 }
 
 type PanelPlan struct {
-	ID          string     `json:"id"`
-	Panel       string     `json:"panel"`
-	Origin      string     `json:"origin"`
-	KeyVersion  int64      `json:"-"`
-	SiteID      int64      `json:"siteId"`
-	Mode        string     `json:"mode"`
-	Certificate string     `json:"certificate"`
-	Version     string     `json:"version"`
-	Scope       PanelScope `json:"scope"`
-	State       string     `json:"state"`
-	Reason      string     `json:"reason"`
-	Revision    int64      `json:"revision"`
-	Expires     time.Time  `json:"expires"`
-	Updated     time.Time  `json:"updated"`
-	Verified    *time.Time `json:"verified"`
-	Stale       bool       `json:"stale"`
+	Writable    bool           `json:"writable" db:"-"`
+	Following   bool           `json:"following"`
+	Delivery    *PanelDelivery `json:"delivery"`
+	ID          string         `json:"id"`
+	Panel       string         `json:"panel"`
+	Origin      string         `json:"origin"`
+	KeyVersion  int64          `json:"-"`
+	SiteID      int64          `json:"siteId"`
+	Mode        string         `json:"mode"`
+	Certificate string         `json:"certificate"`
+	Version     string         `json:"version"`
+	Scope       PanelScope     `json:"scope"`
+	State       string         `json:"state"`
+	Reason      string         `json:"reason"`
+	Revision    int64          `json:"revision"`
+	Expires     time.Time      `json:"expires"`
+	Updated     time.Time      `json:"updated"`
+	Verified    *time.Time     `json:"verified"`
+	Stale       bool           `json:"stale"`
 }
 
 const panelRenew = `(c.validation_mode='auto' AND EXISTS(SELECT FROM automation_tasks a
@@ -85,7 +89,7 @@ const validPanelCertificate = `c.deleted_at IS NULL AND c.status IN ('issued','e
  AND NOT EXISTS(SELECT FROM jobs j WHERE j.payload->>'certificate_id'=c.id::text
  AND j.kind IN ('issue','renew') AND j.status IN ('queued','running','waiting_user'))`
 
-const panelSelect = `SELECT p.id,p.panel_id,p.origin,p.key_version,p.site_id,p.mode,
+const panelSelect = `SELECT p.following,p.delivery,p.id,p.panel_id,p.origin,p.key_version,p.site_id,p.mode,
  coalesce(p.certificate_id::text,''),coalesce(p.version_id::text,''),p.scope,p.state,p.reason,
  p.revision,p.expires_at,p.updated_at,p.verified_at,
  (p.key_version<>b.key_version OR b.failed_step<>'' OR
@@ -116,6 +120,7 @@ func (s *Store) PanelPlans(ctx context.Context) ([]PanelPlan, error) {
 				continue
 			}
 			scope := ScopeForSite(panel.Snapshot, p.SiteID)
+			scope.HTTPS = p.Scope.HTTPS
 			scope.Target = p.Scope.Target
 			if !reflect.DeepEqual(scope, p.Scope) {
 				p.Stale = true
@@ -190,10 +195,11 @@ func (s *Store) TransitionPanel(ctx context.Context, p PanelPlan, state, reason 
 			}
 		}
 		tag, err := tx.Exec(ctx, `UPDATE panel_plans SET state=$4,reason=$5,revision=revision+1,updated_at=now(),
+ following=following AND $4='acknowledged',delivery=$7,
  verified_at=CASE WHEN $4 IN ('verified','acknowledged') THEN now() END
- WHERE id=$1 AND panel_id=$2 AND revision=$3 AND state=$6
+ WHERE id=$1 AND panel_id=$2 AND revision=$3 AND state=$6 AND reason<>'sending'
  AND (state<>'preview' OR expires_at>now())
- AND ($4<>'acknowledged' OR state='acknowledged' OR verified_at>now()-interval '10 minutes')`, p.ID, p.Panel, p.Revision, state, reason, p.State)
+ AND ($4<>'acknowledged' OR state='acknowledged' OR verified_at>now()-interval '10 minutes')`, p.ID, p.Panel, p.Revision, state, reason, p.State, p.Delivery)
 		if err != nil {
 			return err
 		}

@@ -222,3 +222,8 @@ func EdgeSample(ctx context.Context, host, fingerprint string) store.Layer {
 func PanelOrigin(ctx context.Context, origin, host, fingerprint string) bool {
 	return measure(ctx, origin, host, fingerprint, "direct").Status == "verified"
 }
+
+// PanelSample uses the same bounded public DNS and HTTPS checks as site inspections.
+func PanelSample(ctx context.Context, address, host, fingerprint string) store.Layer {
+	return measure(ctx, address, host, fingerprint, "direct")
+}
