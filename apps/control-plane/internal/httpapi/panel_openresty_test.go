@@ -37,7 +37,17 @@ func attachOpenResty(t *testing.T, binary string, s *Server, m *deliveryMock, or
 		}
 	}
 	dir := t.TempDir()
-	write := func(name string, body []byte) { t.Helper(); check(os.WriteFile(filepath.Join(dir, name), body, 0600)) }
+	// Newer Nginx masters can reuse SSL objects across reloads when inode
+	// and second-resolution mtime are unchanged. Publish a fresh inode.
+	write := func(name string, body []byte) {
+		t.Helper()
+		file, err := os.CreateTemp(dir, ".next-*")
+		check(err)
+		_, err = file.Write(body)
+		check(err)
+		check(file.Close())
+		check(os.Rename(file.Name(), filepath.Join(dir, name)))
+	}
 	check(os.Mkdir(filepath.Join(dir, "logs"), 0700))
 	allocate := func() net.Listener {
 		l, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -54,6 +64,11 @@ error_log logs/error.log notice;
 events { worker_connections 128; }
 http {
  access_log off;
+ client_body_temp_path logs/body;
+ proxy_temp_path logs/proxy;
+ fastcgi_temp_path logs/fastcgi;
+ scgi_temp_path logs/scgi;
+ uwsgi_temp_path logs/uwsgi;
  server {
   listen %s ssl;
   server_name app.example.org www.example.org;
@@ -74,10 +89,13 @@ http {
 	write("app.pem", []byte(m.certs[31]))
 	write("app.key", originalKey)
 	command := func(args ...string) *exec.Cmd {
-		return exec.Command(binary, append([]string{"-p", dir + string(os.PathSeparator), "-c", "nginx.conf"}, args...)...)
+		return exec.Command(binary, append([]string{"-p", dir + string(os.PathSeparator), "-c", "nginx.conf", "-e", "stderr"}, args...)...)
 	}
 	check(first.Close())
 	check(second.Close())
+	if out, err := command("-t").CombinedOutput(); err != nil {
+		t.Fatalf("invalid test site: %s", out)
+	}
 	master := command()
 	check(master.Start())
 	done := make(chan error, 1)
@@ -133,7 +151,7 @@ http {
 		defer cancel()
 		for sample(ctx, "panel.example.org", "app.example.org", fingerprint(m.active)).Status != "verified" {
 			if ctx.Err() != nil {
-				t.Fatal("OpenResty did not activate selected certificate")
+				t.Fatal("test origin did not activate selected certificate")
 			}
 			time.Sleep(25 * time.Millisecond)
 		}

@@ -81,6 +81,8 @@ jobs:
     - name: Run tests
       working-directory: ./apps/control-plane
       env:
+        CERTFLOW_TEST_NGINX: ${{ runner.temp }}/nginx-test/usr/sbin/nginx
+        CERTFLOW_TEST_NGINX_CLI: ${{ runner.temp }}/certflow-nginx
         CERTFLOW_TEST_AGENT: ${{ runner.temp }}/certflow-agent
         CERTFLOW_TEST_DATABASE_URL: postgres://certflow:certflow@localhost:5432/certflow_test?sslmode=disable
         DATABASE_URL: postgres://certflow:certflow@localhost:5432/certflow_test?sslmode=disable

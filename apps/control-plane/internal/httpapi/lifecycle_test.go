@@ -37,6 +37,9 @@ import (
 // Exercise the actual Aliyun adapters, including the read before a listener
 // write, without sending HTTP requests outside the test process.
 type localProviders struct {
+	edge              *fakeEdge
+	orders            int
+	assetFP           []string
 	sans              string
 	scanFailed        bool
 	until             string
@@ -56,6 +59,12 @@ type localProviders struct {
 }
 
 func (a *localProviders) RoundTrip(req *http.Request) (*http.Response, error) {
+	if a.edge != nil {
+		switch req.URL.Host {
+		case "cdn.aliyuncs.com", "dcdn.aliyuncs.com", "demo-assets.oss-cn-shanghai.aliyuncs.com", "sts.aliyuncs.com":
+			return a.edge.RoundTrip(req)
+		}
+	}
 	if req.Body != nil {
 		defer func() { _ = req.Body.Close() }()
 	}
@@ -105,8 +114,16 @@ func (a *localProviders) RoundTrip(req *http.Request) (*http.Response, error) {
 		a.cleanups++
 	case "ListListeners":
 		body = `{"Listeners":[{"LoadBalancerId":"lb","ListenerId":"a","ListenerPort":443,"ListenerProtocol":"HTTPS"},{"LoadBalancerId":"lb","ListenerId":"b","ListenerPort":443,"ListenerProtocol":"HTTPS"},{"LoadBalancerId":"lb","ListenerId":"c","ListenerPort":443,"ListenerProtocol":"HTTPS"}]}`
+		if a.edge != nil {
+			body = strings.TrimSuffix(body, "]}") + `,{"LoadBalancerId":"lb","ListenerId":"d","ListenerPort":443,"ListenerProtocol":"HTTPS"}]}`
+		}
 	case "UploadUserCertificate":
 		a.uploadAttempts++
+		block, _ := pem.Decode([]byte(req.Form.Get("Cert")))
+		if block == nil {
+			return nil, fmt.Errorf("missing upload certificate")
+		}
+		a.assetFP = append(a.assetFP, fmt.Sprintf("%x", sha256.Sum256(block.Bytes)))
 		if slices.Contains(a.uploaded, req.Form.Get("Name")) {
 			code, body = 400, `{"Code":"DuplicateName","Message":"Certificate name already exists"}`
 			break
@@ -142,6 +159,7 @@ func (a *localProviders) acme(req *http.Request) (*http.Response, error) {
 		h.Set("Location", "https://ca.invalid/user")
 		body = `{"status":"valid"}`
 	case "/new-order":
+		a.orders++
 		a.validated = false
 		code = 201
 		h.Set("Location", "https://ca.invalid/order")
@@ -212,7 +230,20 @@ func (o *oneJob) JobFinished(kind, status string, _ time.Duration) {
 	o.cancel()
 }
 
-func TestLifecycleAPIAndWorker(t *testing.T) {
+type lifecycleFixture struct {
+	user, acme, cloud, dns string
+	ctx                    context.Context
+	db                     *store.Store
+	conn                   *pgx.Conn
+	server                 *Server
+	alb                    *localProviders
+	request                func(string, string, any, int, any)
+	run                    func(string) string
+	check                  func(error)
+}
+
+func newLifecycleFixture(t *testing.T) lifecycleFixture {
+	t.Helper()
 	check := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -224,11 +255,11 @@ func TestLifecycleAPIAndWorker(t *testing.T) {
 	ctx := store.WithActor(t.Context(), store.Actor{ID: user, Role: "user"})
 	db, err := store.New(ctx, dsn)
 	check(err)
-	defer db.Close()
+	t.Cleanup(db.Close)
 	check(db.Migrate(ctx, dsn))
 	conn, err := pgx.Connect(ctx, dsn)
 	check(err)
-	defer func() { _ = conn.Close(ctx) }()
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
 	_, err = conn.Exec(ctx, `INSERT INTO users(id,email,password_hash,role) VALUES($1,'local@example.org','unused','user')`, user)
 	check(err)
 	// Queue a second channel locally without starting any delivery workers.
@@ -253,9 +284,9 @@ func TestLifecycleAPIAndWorker(t *testing.T) {
 	alb := &localProviders{ca: ca, installed: map[string]string{}, failOnce: true}
 	old := http.DefaultTransport
 	http.DefaultTransport = alb
-	defer func() { http.DefaultTransport = old }()
+	t.Cleanup(func() { http.DefaultTransport = old })
 	server := New(db, box)
-	defer server.StopRealtimeStreams()
+	t.Cleanup(server.StopRealtimeStreams)
 	router := server.Router()
 	request := func(method, path string, input any, status int, out any) {
 		t.Helper()
@@ -273,6 +304,34 @@ func TestLifecycleAPIAndWorker(t *testing.T) {
 			check(json.Unmarshal(w.Body.Bytes(), out))
 		}
 	}
+	issue := issuance.New(db, box).Handle
+	run := func(kind string) string {
+		t.Helper()
+		jobCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		observer := &oneJob{cancel: cancel}
+		w := job.New(db, slog.New(slog.NewTextHandler(io.Discard, nil)), observer)
+		w.Register("issue", issue)
+		w.Register("renew", issue)
+		w.Register("deploy", deployment.New(db, box).Handle)
+		w.Run(jobCtx)
+		if observer.kind != kind {
+			t.Fatalf("expected job %q, got %q", kind, observer.kind)
+		}
+		return observer.status
+	}
+	return lifecycleFixture{
+		user: user, acme: acme, cloud: cloud, dns: dns, ctx: ctx, db: db, conn: conn,
+		server: server, alb: alb, request: request, run: run, check: check,
+	}
+}
+
+func TestLifecycleAPIAndWorker(t *testing.T) {
+	f := newLifecycleFixture(t)
+	user, acme, cloud, dns := f.user, f.acme, f.cloud, f.dns
+	ctx, db, conn, server, alb := f.ctx, f.db, f.conn, f.server, f.alb
+	request, run, check := f.request, f.run, f.check
+	var err error
 	var issuers struct{ Data []domain.ACMEAccountSummary }
 	request("GET", "/acme-accounts?scope=mine", nil, 200, &issuers)
 	if len(issuers.Data) != 1 || issuers.Data[0].ID != acme {
@@ -304,22 +363,6 @@ func TestLifecycleAPIAndWorker(t *testing.T) {
 	path := "/certificates/" + cert.ID
 	request("POST", path+"/lifecycle", map[string]any{"action": "enable", "renewBeforeDays": 25}, 204, nil)
 	request("POST", path+"/lifecycle", map[string]any{"action": "enable", "renewBeforeDays": 91}, 422, nil)
-	issue := issuance.New(db, box).Handle
-	run := func(kind string) string {
-		t.Helper()
-		jobCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		observer := &oneJob{cancel: cancel}
-		w := job.New(db, slog.New(slog.NewTextHandler(io.Discard, nil)), observer)
-		w.Register("issue", issue)
-		w.Register("renew", issue)
-		w.Register("deploy", deployment.New(db, box).Handle)
-		w.Run(jobCtx)
-		if observer.kind != kind {
-			t.Fatalf("expected job %q, got %q", kind, observer.kind)
-		}
-		return observer.status
-	}
 	checkDeliveries := func() {
 		t.Helper()
 		for range 2 {
