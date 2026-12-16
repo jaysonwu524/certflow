@@ -203,6 +203,9 @@ func testPanelDelivery(t *testing.T, binary string) {
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
 		out := w.Body.String()
+		if strings.Contains(body, `"preflight"`) && want == 200 && w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("preflight response must not be cached")
+		}
 		if w.Code != want {
 			t.Fatalf("%s %s: wanted %d, got %d: %s", path, body, want, w.Code, out)
 		}
@@ -219,6 +222,54 @@ func testPanelDelivery(t *testing.T, binary string) {
 		return p.ID
 	}
 	panel := create(user)
+	// Compatibility must be checkable before any writes are authorized.
+	path := "panels/" + panel
+	const preflight = `{"action":"preflight","revision":1,"siteId":11}`
+	reads := mock.reads
+	call(other, path, preflight, 409)
+	call(user, path, `{"action":"preflight","revision":1}`, 422)
+	call(user, path, `{"action":"preflight","revision":1,"siteId":11,"apiKey":"override"}`, 422)
+	call(user, path, `{"action":"preflight","revision":1,"siteId":55}`, 409)
+	call(user, path, `{"action":"preflight","revision":2,"siteId":11}`, 409)
+	if reads != mock.reads {
+		t.Fatal("invalid preflight contacted panel")
+	}
+	for _, tc := range []struct {
+		version, wantVersion, issue string
+		drift                       bool
+	}{
+		{"v2.6.1", "2.6.1", "", false},
+		{"2.6.1", "2.6.1", "https", true},
+		{"v2.6.2", "2.6.2", "version", false},
+		{"sample-secret", "unknown", "unknown", false},
+	} {
+		mock.version, mock.drift = tc.version, tc.drift
+		raw := call(user, path, preflight, 200)
+		var result struct {
+			SiteID, Revision                      int64
+			PanelVersion, SupportedVersion, Issue string
+			Checked                               time.Time
+		}
+		check(json.Unmarshal([]byte(raw), &result))
+		if result.SiteID != 11 || result.Revision != 1 || result.Checked.IsZero() || result.PanelVersion != tc.wantVersion || result.SupportedVersion != "2.6.1" || result.Issue != tc.issue || strings.Contains(raw, "algorithm") {
+			t.Fatalf("unexpected preflight %s", raw)
+		}
+	}
+	mock.version = "v2.6.1"
+	mock.remoteStep = "certificates"
+	call(user, path, preflight, 422)
+	mock.remoteStep = "replica"
+	call(user, path, preflight, 409)
+	mock.remoteStep = ""
+	beforeLeaf := mock.certs[31]
+	mock.certs[31] = renewedLeaf
+	call(user, path, preflight, 409)
+	mock.certs[31] = beforeLeaf
+	var planCount int
+	check(conn.QueryRow(ctx, "SELECT count(*) FROM panel_plans").Scan(&planCount))
+	if mock.writes != 0 || planCount != 0 {
+		t.Fatal("preflight created a plan or wrote to the panel")
+	}
 	server.SetPanelWriteIDs(panel)
 	const plans = "panel-plans"
 	preview := func(mode string, want int) store.PanelPlan {
@@ -262,6 +313,7 @@ func testPanelDelivery(t *testing.T, binary string) {
 		t.Fatal("incomplete or merged snapshot")
 	}
 	mock.remoteStep = ""
+	call(user, path, `{"action":"preflight","revision":2,"siteId":11}`, 409)
 	action(before, "confirm", "conflict")
 	preview("manual", 409)
 	call(user, "panels/"+panel, `{"action":"refresh","revision":2}`, 200)

@@ -60,7 +60,7 @@ func ReadHTTPS(ctx context.Context, transport http.RoundTripper, origin string, 
 	if !versionFormat.MatchString(version) {
 		return HTTPSSettings{}, "unknown", errResponse
 	}
-	if version != SupportedVersion {
+	if version != SupportedVersion || source.ID <= 0 || source.Fingerprint == "" {
 		return HTTPSSettings{}, version, errResponse
 	}
 	var cfg struct {

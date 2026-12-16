@@ -170,6 +170,8 @@ var chineseErrorMessages = map[string]string{
 	"panel_plan_source":                         "无法确认原证书指纹、来源、续签状态或共用范围，或面板正在签发。请先仅观察。",
 	"panel_plan_external":                       "证书关联了节点同步、目录分发或脚本，当前仅可观察。",
 	"panel_plan_ack":                            "请先确认原有续签责任和受影响的网站。",
+	"panel_preflight_input":                     "请从最新清单中选择本机网站。",
+	"panel_preflight_changed":                   "连接或网站绑定已变化，或上次刷新未完成。请先刷新网站与证书，再重新检查。",
 	"panel_input":                               "请填写服务器名称、可验证的 HTTPS 面板地址和 API Key。地址仅包含域名或公网 IP 及端口。",
 	"panel_unavailable":                         "暂时无法访问服务器配置，请稍后重试。",
 	"panel_conflict":                            "该地址已添加、配置已变更或仍有接管计划。移除连接前请先停止计划。",

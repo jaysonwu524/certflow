@@ -87,12 +87,10 @@ func (p *Processor) observe(ctx context.Context, c store.SiteCheck, cloud observ
 		if err == nil && json.Unmarshal(data, &credential) == nil {
 			listener, err := cloud.ReadListener(ctx, credential, c.Region, c.Listener)
 			if err == nil && listener.LoadBalancerID == c.Balancer {
-				for _, cert := range listener.Certificates {
-					if cert.Default && c.RemoteID != "" {
-						report.Binding = "mismatch"
-						if cert.ID == c.RemoteID {
-							report.Binding = "verified"
-						}
+				if current := listener.DefaultID(); current != "" && c.RemoteID != "" {
+					report.Binding = "mismatch"
+					if current == c.RemoteID {
+						report.Binding = "verified"
 					}
 				}
 				if listener.Protocol == "HTTPS" && listener.Port == 443 {
