@@ -1,14 +1,17 @@
 "use client";
 
-import { Alert, Button, Card, Chip, Form, Input, Label, TextField } from "@heroui/react";
+import { Alert, Button, Card, Chip, Form, Input, Label, ListBox, TextField } from "@heroui/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useLocale } from "@/components/providers/locale-provider";
 import { Expandable } from "@/components/ui/expandable";
 import { apiRequest } from "@/lib/api-client";
+import { SelectField } from "@/components/ui/select-field";
+import { CostEvidence, records, sourceLabels, type CostSources } from "./cost-sources";
 import { ApiError } from "@/lib/api-error";
 
 type Cost = {
+  sources?: CostSources;
   month: string;
   revision: number;
   days: number;
@@ -242,6 +245,7 @@ function MonthlyCosts({ cost: c }: { cost: Cost }) {
   const zh = locale === "zh-CN";
   const client = useQueryClient();
   const [draft, setDraft] = useState<Cost | null>(null);
+  const labels = sourceLabels(zh);
   const fields = [
     ["fixed", zh ? "实例固定成本（元）" : "Fixed cost (CNY)"],
     ["variable", zh ? "变动成本（元）" : "Variable cost (CNY)"],
@@ -317,43 +321,84 @@ function MonthlyCosts({ cost: c }: { cost: Cost }) {
                 : "Total divided by daily average managed accounts.",
         ].join(" ")}
       </small>
+      <div className="flex flex-wrap items-center gap-2">
+        <CostEvidence sources={(draft ?? c).sources} />
+        <small>
+          {zh
+            ? "由管理员手动核对。估算和未核对金额仍计入试算。"
+            : "Operator reported. Estimates and unchecked amounts still count in simulations."}
+        </small>
+      </div>
+      {!draft && c.revision > 0 && (
+        <Expandable title={zh ? "查看金额与来源" : "Amounts and sources"}>
+          {fields.map(([k, title]) => (
+            <div key={k} className="flow-row">
+              <div>
+                {title}
+                <small>{labels[c.sources?.[k] || "unknown"]}</small>
+              </div>
+              <strong>{k === "minutes" ? (c.minutes ?? "—") : money(c[k])}</strong>
+            </div>
+          ))}
+        </Expandable>
+      )}
       {draft ? (
         <Form
           className="grid gap-4"
           onSubmit={(e) => {
             e.preventDefault();
-            const values = new FormData(e.currentTarget);
-            const body: Record<string, unknown> = { month: draft.month, revision: draft.revision };
-            for (const [k] of fields) {
-              const value = values.get(k);
-              body[k] =
-                value === "" || value == null
-                  ? null
-                  : Math.round(Number(value) * (k === "minutes" ? 1 : 100));
-            }
+            const body: Record<string, unknown> = {
+              month: draft.month,
+              revision: draft.revision,
+              sources: draft.sources,
+            };
+            for (const [k] of fields) body[k] = draft[k];
             save.mutate(body);
           }}
         >
           <div className="health-grid">
             {fields.map(([key, title]) => (
-              <TextField
-                key={key}
-                name={key}
-                defaultValue={draft[key] == null ? "" : String(draft[key] / (key === "minutes" ? 1 : 100))}
-                inputMode={key === "minutes" ? "numeric" : "decimal"}
-                maxLength={key === "minutes" ? 7 : 13}
-                isDisabled={save.isPending}
-                pattern={key === "minutes" ? "[0-9]+" : "[0-9]+([.][0-9]{1,2})?"}
-              >
-                <Label>{title}</Label>
-                <Input placeholder={zh ? "待补录" : "Unreported"} />
-              </TextField>
+              <div key={key} className="grid gap-2">
+                <TextField
+                  onChange={(value) =>
+                    setDraft({
+                      ...draft,
+                      [key]: value === "" ? null : Math.round(Number(value) * (key === "minutes" ? 1 : 100)),
+                      sources: { ...draft.sources, [key]: "" },
+                    })
+                  }
+                  name={key}
+                  defaultValue={draft[key] == null ? "" : String(draft[key] / (key === "minutes" ? 1 : 100))}
+                  inputMode={key === "minutes" ? "numeric" : "decimal"}
+                  maxLength={key === "minutes" ? 7 : 13}
+                  isDisabled={save.isPending}
+                  pattern={key === "minutes" ? "[0-9]+" : "[0-9]+([.][0-9]{1,2})?"}
+                >
+                  <Label>{title}</Label>
+                  <Input placeholder={zh ? "待补录" : "Unreported"} />
+                </TextField>
+                <SelectField
+                  aria-label={title + (zh ? "来源" : " source")}
+                  value={draft.sources?.[key] || "unknown"}
+                  isDisabled={save.isPending || draft[key] == null || !Number.isFinite(draft[key])}
+                  onChange={(v) =>
+                    setDraft({ ...draft, sources: { ...draft.sources, [key]: v === "unknown" ? "" : v } })
+                  }
+                >
+                  {["unknown", records[key], "estimate"].map((source) => (
+                    <ListBox.Item key={source} id={source} textValue={labels[source]}>
+                      {labels[source]}
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                  ))}
+                </SelectField>
+              </div>
             ))}
           </div>
           <small>
             {zh
-              ? "仅录入平台承担的费用。留空表示待补录，确认无费用请填 0。"
-              : "Only enter operator costs. Leave unknown values blank. Enter 0 for confirmed zero costs."}
+              ? "仅录入平台承担的费用。确认无费用填 0，留空会清除来源。修改数值后请重新核对来源。"
+              : "Operator costs only. Enter 0 for confirmed zero. Blank values clear sources. Check sources again after editing amounts."}
           </small>
           {(conflict || save.isError) && (
             <Alert status="danger">

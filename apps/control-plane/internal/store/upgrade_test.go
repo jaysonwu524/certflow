@@ -105,7 +105,7 @@ func TestUpgradeV112(t *testing.T) {
 	}
 	for range 2 {
 		check(s.Migrate(ctx, dsn))
-		verify(45)
+		verify(46)
 		links, err := s.CompatibilityReport(ctx)
 		check(err)
 		if len(links) != 4 {
@@ -186,5 +186,55 @@ func backupSchema(t *testing.T, dsn string) func() {
 			t.Fatal(err)
 		}
 		command("psql", database, "-X", "-1", "-v", "ON_ERROR_STOP=1", "-f", archive+".sql")
+	}
+}
+
+// RC1 predates source tracking. Existing amounts and review snapshots must
+// stay readable without attributing them to evidence that was never collected.
+func TestUpgradeOperationsSources(t *testing.T) {
+	dsn := testdb.Schema(t)
+	ctx := t.Context()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := New(ctx, dsn)
+	check(err)
+	defer s.Close()
+	files, err := migrationsFS.ReadDir("migrations")
+	check(err)
+	for _, file := range files {
+		if file.Name() >= "046" {
+			break
+		}
+		raw, err := migrationsFS.ReadFile("migrations/" + file.Name())
+		check(err)
+		_, err = s.pool.Exec(ctx, string(raw))
+		check(err)
+	}
+	_, err = s.pool.Exec(ctx, `CREATE TABLE schema_migrations(version bigint primary key,dirty boolean not null);
+ INSERT INTO schema_migrations VALUES(45,false);
+ UPDATE operations_activation_start SET started_at=now()-interval '30 days';
+ INSERT INTO users(id,email,password_hash,role,created_at)
+ VALUES(gen_random_uuid(),'old@example.test','unused','user',now()-interval '10 days');
+ INSERT INTO operations_costs(month,fixed,variable,minutes,hourly)
+ VALUES((date_trunc('month',now() AT TIME ZONE 'Asia/Shanghai')-interval '1 month')::date,300,0,60,200);
+ INSERT INTO operations_reviews(month,revision,snapshot)
+ SELECT month,1,'{"cost":{"total":400}}' FROM operations_costs`)
+	check(err)
+	for range 2 {
+		check(s.Migrate(ctx, dsn))
+	}
+	r, err := s.AdminOperations(ctx, "30")
+	check(err)
+	if len(r.Activation.Entries) != 1 || r.Activation.Entries[0].Entry != "history" || r.Activation.Entries[0].Eligible != 1 || r.Cost.Total == nil || *r.Cost.Total != 500 || r.Cost.Sources != (CostSources{}) {
+		t.Fatalf("unexpected RC1 evidence %+v %+v", r.Activation, r.Cost)
+	}
+	h, err := s.ReviewHistory(ctx, 0)
+	check(err)
+	if len(h.Items) != 1 || h.Items[0].Cost.Total == nil || *h.Items[0].Cost.Total != 400 || h.Items[0].Cost.Sources != (CostSources{}) {
+		t.Fatalf("historical review changed %+v", h)
 	}
 }

@@ -33,13 +33,31 @@ type Growth struct {
 	Expanding       int `json:"expanding"`
 }
 
+// Empty sources preserve the distinction between legacy amounts and
+// amounts that an operator has checked against a record.
+type CostSources struct {
+	Fixed    string `json:"fixed"`
+	Variable string `json:"variable"`
+	Minutes  string `json:"minutes"`
+	Hourly   string `json:"hourly"`
+}
+
 type CostInput struct {
-	Month    string `json:"month"`
-	Revision int    `json:"revision"`
-	Fixed    *int64 `json:"fixed"`
-	Variable *int64 `json:"variable"`
-	Minutes  *int64 `json:"minutes"`
-	Hourly   *int64 `json:"hourly"`
+	Sources  CostSources `json:"sources"`
+	Month    string      `json:"month"`
+	Revision int         `json:"revision"`
+	Fixed    *int64      `json:"fixed"`
+	Variable *int64      `json:"variable"`
+	Minutes  *int64      `json:"minutes"`
+	Hourly   *int64      `json:"hourly"`
+}
+
+func (c CostInput) ValidSources() bool {
+	valid := func(amount *int64, source, record string) bool {
+		return source == "" || (amount != nil && (source == record || source == "estimate"))
+	}
+	return valid(c.Fixed, c.Sources.Fixed, "bill") && valid(c.Variable, c.Sources.Variable, "bill") &&
+		valid(c.Minutes, c.Sources.Minutes, "timesheet") && valid(c.Hourly, c.Sources.Hourly, "rate")
 }
 
 type MonthlyCost struct {
@@ -134,7 +152,7 @@ func loadMonthlyCost(ctx context.Context, tx pgx.Tx, c *MonthlyCost, end time.Ti
 	if err != nil {
 		return err
 	}
-	err = tx.QueryRow(ctx, `SELECT revision,fixed,variable,minutes,hourly FROM operations_costs WHERE month=$1::text::date`, start.Format(time.DateOnly)).Scan(&c.Revision, &c.Fixed, &c.Variable, &c.Minutes, &c.Hourly)
+	err = tx.QueryRow(ctx, `SELECT revision,fixed,variable,minutes,hourly,sources FROM operations_costs WHERE month=$1::text::date`, start.Format(time.DateOnly)).Scan(&c.Revision, &c.Fixed, &c.Variable, &c.Minutes, &c.Hourly, &c.Sources)
 	if err == pgx.ErrNoRows {
 		return nil
 	}
@@ -154,12 +172,12 @@ func loadMonthlyCost(ctx context.Context, tx pgx.Tx, c *MonthlyCost, end time.Ti
 
 // Optimistic concurrency also prevents two initial entries overwriting each other.
 func (s *Store) SaveOperationsCost(ctx context.Context, c CostInput) (bool, error) {
-	args := []any{c.Month + "-01", c.Fixed, c.Variable, c.Minutes, c.Hourly}
-	stmt := `INSERT INTO operations_costs(month,fixed,variable,minutes,hourly)
- VALUES($1::text::date,$2,$3,$4,$5) ON CONFLICT DO NOTHING`
+	args := []any{c.Month + "-01", c.Fixed, c.Variable, c.Minutes, c.Hourly, c.Sources}
+	stmt := `INSERT INTO operations_costs(month,fixed,variable,minutes,hourly,sources)
+ VALUES($1::text::date,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`
 	if c.Revision > 0 {
-		stmt = `UPDATE operations_costs SET fixed=$2,variable=$3,minutes=$4,hourly=$5,revision=revision+1,updated_at=now()
- WHERE month=$1::text::date AND revision=$6`
+		stmt = `UPDATE operations_costs SET fixed=$2,variable=$3,minutes=$4,hourly=$5,sources=$6,revision=revision+1,updated_at=now()
+ WHERE month=$1::text::date AND revision=$7`
 		args = append(args, c.Revision)
 	}
 	tag, err := s.pool.Exec(ctx, stmt, args...)

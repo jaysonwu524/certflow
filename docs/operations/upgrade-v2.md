@@ -11,13 +11,17 @@
 | 续期与部署 | 本地 CA、模拟 DNS、ACME、阿里云和 1Panel 接口，真实本地 OpenResty 1.27.1.2 和 Nginx 1.31.11 | ALB、CDN、DCDN、OSS 和面板实际版本、授权与传播仍需非生产试点 |
 | 独立工具与通知 | 双架构 Watchdog 与 Agent 隔离演练，amd64 Ubuntu 虚拟机重启，Linux 本地 Nginx 回归 | 远程 Agent 只读。实际跨主机私网、真实群回执和真实面板仍待试点 |
 
+## 候选版之后的运营统计迁移
+
+已发布的 v2.0.0-rc.1 仍使用 045，以下镜像演练与升级步骤中的 045 对应该版本。包含 046 的新构建需要核对迁移版本 46 且 dirty 为 false。046 增加首次接入来源和按项标注成本来源的能力。来源从升级后开始记录，升级前的注册、金额与复盘不会自动获得来源标记。升级后核对上月成本、历史复盘及[分组定义](../../contracts/control-plane/README.md#7-日接入与计价试算)。
+
 ## 在隔离库复现升级和回退
 
 将 `CERTFLOW_TEST_DATABASE_URL` 指向可创建临时 schema 的独立测试库。安装与服务端匹配的 PostgreSQL 客户端。测试只备份随机测试 schema，保留升级后副本至测试结束，再将备份恢复到原名并核对 027 数据和台账。
 
 ```bash
 cd apps/control-plane
-CERTFLOW_TEST_PG_BACKUP=1 go test -v -count=1 ./internal/store -run '^TestUpgradeV112$'
+CERTFLOW_TEST_PG_BACKUP=1 go test -v -count=1 ./internal/store -run '^TestUpgrade(V112|OperationsSources)$'
 ```
 
 常规测试覆盖两次升级和兼容报告。开启上述开关后还会执行 pg_dump、pg_restore 和单事务导入。本地使用 18.4 客户端恢复至 16 时，仅从导出脚本中去除了 16 不支持的会话参数 `SET transaction_timeout = 0`。任何数据或建表错误均中止恢复。跨目标检查见[测试说明](../development/testing.md#跨目标续期回归)。

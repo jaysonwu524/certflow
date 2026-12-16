@@ -1,6 +1,7 @@
 "use client";
 
 import { Button, Card, Chip, Input, Label, ListBox, Table, TextField } from "@heroui/react";
+import { CostEvidence, type CostSources } from "./cost-sources";
 import { MonthlyReview } from "./monthly-review";
 import { PilotReview, type Review } from "./pilot-review";
 import { defaults, quote, type Allowance } from "./pricing";
@@ -9,26 +10,49 @@ import { useLocale } from "@/components/providers/locale-provider";
 import { SelectField } from "@/components/ui/select-field";
 import { Expandable } from "@/components/ui/expandable";
 
-type Activation = {
+type Milestones = {
   eligible: number;
-  pending: number;
-  unknown: number;
   issued: number;
   delivered: number;
   verified: number;
   renewalOnly: number;
+};
+type Activation = Milestones & {
+  pending: number;
+  unknown: number;
+  entries?: (Milestones & { entry: string })[];
+  entryStartedAt?: string;
   medianHours: number | null;
 };
 export type AssessmentReport = {
   review: Review;
   activation: Activation;
   allowances: Allowance[] | null;
-  cost: { month: string; total: number | null; covered: number; days: number };
+  cost: { sources?: CostSources; month: string; total: number | null; covered: number; days: number };
 };
 
-export function ActivationFunnel({ data: a }: { data: Activation }) {
+export function ActivationFunnel({ data }: { data: Activation }) {
   const { locale } = useLocale();
   const zh = locale === "zh-CN";
+  const [selected, setSelected] = useState("all");
+  const groups = data.entries ?? [];
+  const group = groups.find((row) => row.entry === selected);
+  const a = group ?? data;
+  const names: Record<string, string> = zh
+    ? {
+        application: "新申请",
+        takeover: "已有网站接管",
+        observe: "只读观察",
+        history: "来源采集前注册",
+        unrecorded: "未记录接入动作",
+      }
+    : {
+        application: "New application",
+        takeover: "Existing site takeover",
+        observe: "Read-only observation",
+        history: "Before tracking",
+        unrecorded: "No recorded action",
+      };
   const percent = (n: number) =>
     a.eligible
       ? (n / a.eligible).toLocaleString(locale, { style: "percent", maximumFractionDigits: 1 })
@@ -45,6 +69,31 @@ export function ActivationFunnel({ data: a }: { data: Activation }) {
         <h2>{zh ? "7 日接入漏斗" : "First 7 days after signup"}</h2>
         <small>{zh ? "按所选周期内的注册账号统计" : "Accounts registered in the selected period"}</small>
       </div>
+      {groups.length > 0 && (
+        <div className="health-grid items-center">
+          <SelectField
+            label={zh ? "首次接入方式" : "First action"}
+            value={group?.entry ?? "all"}
+            onChange={setSelected}
+          >
+            <ListBox.Item id="all" textValue={zh ? "全部账号" : "All accounts"}>
+              {zh ? "全部账号" : "All accounts"} · {data.eligible}
+              <ListBox.ItemIndicator />
+            </ListBox.Item>
+            {groups.map((row) => (
+              <ListBox.Item key={row.entry} id={row.entry} textValue={names[row.entry]}>
+                {names[row.entry]} · {row.eligible}
+                <ListBox.ItemIndicator />
+              </ListBox.Item>
+            ))}
+          </SelectField>
+          <small>
+            {zh
+              ? "按首次申请或确认的 ALB、1Panel 计划分组。各阶段统计该组账号在 7 天内的后续行为。只读观察和复用已有证书无需新签发。"
+              : "Grouped by first application or confirmed ALB or 1Panel plan. Stages show subsequent account activity within 7 days. Observation and reuse do not require new issuance."}
+          </small>
+        </div>
+      )}
       <div className="health-stats">
         {stages.map(([label, n]) => (
           <div className="grid gap-2" key={label}>
@@ -55,29 +104,39 @@ export function ActivationFunnel({ data: a }: { data: Activation }) {
         ))}
       </div>
       <div className="flex flex-wrap gap-3">
-        <Chip size="sm">
-          {zh ? "观察中 " : "Pending "}
-          {a.pending}
-        </Chip>
-        <Chip size="sm">
-          {zh ? "历史不足 " : "Missing history "}
-          {a.unknown}
-        </Chip>
+        {!group && (
+          <>
+            <Chip size="sm">
+              {zh ? "观察中 " : "Pending "}
+              {data.pending}
+            </Chip>
+            <Chip size="sm">
+              {zh ? "历史不足 " : "Missing history "}
+              {data.unknown}
+            </Chip>
+          </>
+        )}
         <Chip size="sm">
           {zh ? "仅续期路径 " : "Renewal only "}
           {a.eligible ? a.renewalOnly : "—"}
         </Chip>
       </div>
       <small>
-        {a.medianHours != null
+        {!group && data.medianHours != null
           ? (zh ? "注册至自动部署中位耗时 " : "Median time from registration to deployment ") +
-            a.medianHours.toLocaleString(locale, { maximumFractionDigits: 1 }) +
+            data.medianHours.toLocaleString(locale, { maximumFractionDigits: 1 }) +
             (zh ? " 小时。" : " h. ")
           : ""}
         {zh
           ? "仅统计已观察满 7 天的启用账号。签出后仅开启自动续期的账号单列。缺少公网验证记录的目标不计入验证通过。"
           : "Only enabled accounts with a full 7-day window are included. Renewal-only accounts are shown separately. Public verification requires positive evidence."}
       </small>
+      {data.entryStartedAt && (
+        <small>
+          {zh ? "来源采集开始于 " : "Source tracking started "}
+          {new Date(data.entryStartedAt).toLocaleString(locale, { timeZone: "Asia/Shanghai" })} · UTC+8
+        </small>
+      )}
     </Card>
   );
 }
@@ -145,9 +204,12 @@ export function PricingSimulation({ report: { allowances, cost, review } }: { re
               {allowances == null ? "—" : accounts}
             </small>
           </div>
-          <Chip color="accent" variant="soft">
-            {zh ? "仅试算" : "Simulation only"}
-          </Chip>
+          <div className="flex flex-wrap gap-2">
+            <CostEvidence sources={cost.sources} />
+            <Chip color="accent" variant="soft">
+              {zh ? "仅试算" : "Simulation only"}
+            </Chip>
+          </div>
         </div>
         {accounts ? (
           <>
