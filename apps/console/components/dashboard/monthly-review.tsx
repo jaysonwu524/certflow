@@ -9,6 +9,7 @@ import { Expandable } from "@/components/ui/expandable";
 import { apiRequest } from "@/lib/api-client";
 import { ApiError } from "@/lib/api-error";
 import { quote, type Allowance, type defaults } from "./pricing";
+import { CostEvidence, type CostSources } from "./cost-sources";
 import type { Review } from "./pilot-review";
 
 type Plan = {
@@ -36,7 +37,7 @@ type Snapshot = {
   input: Entry;
   asOf: string;
   usage: Allowance | null;
-  cost: { total: number | null; covered: number; days: number };
+  cost: { sources?: CostSources; total: number | null; covered: number; days: number };
   review: Review;
 };
 
@@ -399,6 +400,7 @@ export function MonthlyReview({
                     {p.conversion / 100}% · {zh ? "增量成本 " : "Extra cost "}
                     {money(p.increment)}
                   </small>
+                  <CostEvidence sources={cost.sources} />
                   <strong>
                     {zh ? "服务成本 " : "Costs "}
                     {money(cost.total)} · {zh ? "预计月收入 " : "Revenue "}

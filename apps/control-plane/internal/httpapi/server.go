@@ -1538,9 +1538,9 @@ func (s *Server) saveOperationsCost(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().In(time.FixedZone("CST", 8*3600))
 	last := now.AddDate(0, 0, -now.Day()).Format("2006-01")
 	invalid := func(n *int64, max int64) bool { return n != nil && (*n < 0 || *n > max) }
-	if c.Month != last || c.Revision < 0 || c.Revision > 2147483646 ||
+	if !c.ValidSources() || c.Month != last || c.Revision < 0 || c.Revision > 2147483646 ||
 		invalid(c.Fixed, 1e11) || invalid(c.Variable, 1e11) || invalid(c.Minutes, 1e6) || invalid(c.Hourly, 1e8) {
-		writeError(w, 422, "invalid_monthly_cost", "Check the reporting month and amounts.")
+		writeError(w, 422, "invalid_monthly_cost", "Check the reporting month, amounts and cost sources.")
 		return
 	}
 	saved, err := s.store.SaveOperationsCost(r.Context(), c)
