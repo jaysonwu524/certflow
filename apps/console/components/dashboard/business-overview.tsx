@@ -63,7 +63,6 @@ type Report = EconomicsReport &
     due: number;
     onTime: number;
     products: { product: string; targets: number; aligned: number }[];
-    days: { day: string; managed: number | null; sites: number | null; targets: number | null }[];
   };
 
 export function BusinessOverview() {

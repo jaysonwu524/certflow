@@ -24,6 +24,7 @@ type DeliveryStats struct {
 }
 
 type Operations struct {
+	Membership            []MembershipDay     `json:"membership"`
 	OldestIncidentMinutes *int64              `json:"oldestIncidentMinutes"`
 	OpenIncidents         int                 `json:"openIncidents"`
 	ManualRenewals        int                 `json:"manualRenewals"`
@@ -141,6 +142,10 @@ func (s *Store) SampleOperations(ctx context.Context) error {
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO operations_daily(day,owner_id,targets,sites,unmapped)
  SELECT $1,owner_id,targets,sites,unmapped FROM operations_usage`, day)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, sampleMembership, day)
 		return err
 	})
 }
@@ -273,6 +278,10 @@ func (s *Store) AdminOperations(ctx context.Context, period string) (Operations,
 			return err
 		}
 		out.Days, err = pgx.CollectRows(rows, pgx.RowToStructByPos[OperationsDay])
+		if err != nil {
+			return err
+		}
+		out.Membership, err = membershipHistory(ctx, tx, out.Start, out.End)
 		if err != nil {
 			return err
 		}

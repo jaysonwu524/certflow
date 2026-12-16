@@ -22,7 +22,17 @@ type Cost = {
   perAccount: number | null;
 };
 type Cohort = { week: string; horizon: number; eligible: number; missing: number; retained: number };
+type MembershipDay = {
+  day: string;
+  complete: boolean;
+  first: number;
+  left: number;
+  returned: number;
+  sameDay: number;
+};
 export type EconomicsReport = {
+  membership: MembershipDay[];
+  days: { day: string; managed: number | null; sites: number | null; targets: number | null }[];
   cohorts: Cohort[];
   distribution: { metric: string; band: string; accounts: number; units: number }[] | null;
   growth: {
@@ -130,6 +140,7 @@ export function Economics({ report }: { report: EconomicsReport }) {
           ) : (
             <small>{zh ? "需要期初与期末的完整快照。" : "Both endpoint samples are required."}</small>
           )}
+          <MembershipHistory report={report} zh={zh} />
           {distribution?.length ? (
             <Expandable title={zh ? "期末用量分布" : "Usage at period end"}>
               {distribution.map((row) => (
@@ -153,6 +164,75 @@ export function Economics({ report }: { report: EconomicsReport }) {
         </Card>
       </div>
       <MonthlyCosts key={cost.month} cost={cost} />
+    </>
+  );
+}
+
+function MembershipHistory({ report, zh }: { report: EconomicsReport; zh: boolean }) {
+  const samples = report.membership ?? [];
+  const periodDays = report.days.length - 1;
+  const complete = samples.filter((row) => row.complete).length;
+  const totals = samples.reduce(
+    (sum, row) => ({
+      first: sum.first + row.first,
+      left: sum.left + row.left,
+      returned: sum.returned + row.returned,
+      sameDay: sum.sameDay + row.sameDay,
+    }),
+    { first: 0, left: 0, returned: 0, sameDay: 0 },
+  );
+  const counts = (row: typeof totals) => [row.first, row.left, row.returned, row.sameDay].join(" / ");
+  if (!samples.length)
+    return (
+      <small>
+        {zh
+          ? "本期暂无托管变更采样，历史日快照仅用于期初和期末对比。"
+          : "No change samples in this period. Older daily snapshots only support endpoint comparisons."}
+      </small>
+    );
+  return (
+    <>
+      <div className="flow-row">
+        <div>
+          {zh ? "日内回流次数" : "Same-day returns"}
+          <small>
+            {zh ? "采样完整天数" : "Days with full coverage"} · {complete} / {periodDays}
+          </small>
+        </div>
+        <strong>{complete || totals.sameDay ? totals.sameDay : "—"}</strong>
+      </div>
+      <Expandable title={zh ? "托管变更明细" : "Managed account changes"}>
+        <small>
+          {zh
+            ? "依次为首次观测、退出、回流、其中日内回流的次数。每 10 分钟采样，短暂变化可能遗漏，缺样日只计已观测次数。"
+            : "First seen / exits / returns / same-day returns. Ten-minute samples can miss brief changes. Partial days include observed events only."}
+        </small>
+        <div className="flow-row">
+          <div>{zh ? "已观测合计" : "Total observed"}</div>
+          <strong>{counts(totals)}</strong>
+        </div>
+        {periodDays > samples.length && (
+          <small>
+            {zh ? "未采样天数" : "Days without samples"} · {periodDays - samples.length}
+          </small>
+        )}
+        <div
+          className="max-h-80 overflow-y-auto"
+          role="region"
+          tabIndex={0}
+          aria-label={zh ? "每日托管变更" : "Daily managed account changes"}
+        >
+          {samples.map((row) => (
+            <div className="flow-row" key={row.day}>
+              <div>
+                {row.day}
+                {!row.complete && <small>{zh ? "部分采样" : "Partial"}</small>}
+              </div>
+              <strong>{counts(row)}</strong>
+            </div>
+          ))}
+        </div>
+      </Expandable>
     </>
   );
 }

@@ -73,6 +73,40 @@ func TestAdminOperations(t *testing.T) {
 	if out.Enabled != 1 || out.Excluded != 1 || out.Managed != 1 || out.LoggedIn != 0 || out.Sites != 1 || out.Targets != 2 || out.AtRisk != 1 || out.Urgent != 1 || out.Unresolved != 1 || len(out.Products) != 2 || out.Days[7].Managed == nil || *out.Days[7].Managed != 0 || out.FirstDay == nil {
 		t.Fatalf("wrong totals %+v", out)
 	}
+	if len(out.Membership) != 0 {
+		t.Fatal("inferred history from old snapshots")
+	}
+	// The initial managed population is a baseline. Repeated sampling and
+	// changes to one of two targets must not create extra transitions.
+	sql("UPDATE edge_plans SET follow=false WHERE product='cdn'")
+	check(f.db.SampleOperations(ctx))
+	sql("UPDATE edge_plans SET follow=false")
+	check(f.db.SampleOperations(ctx))
+	check(f.db.SampleOperations(ctx))
+	sql("UPDATE edge_plans SET follow=true")
+	check(f.db.SampleOperations(ctx))
+	check(f.db.SampleOperations(ctx))
+	check(f.conn.QueryRow(ctx, "SELECT count(*) FROM operations_membership").Scan(&rows))
+	if rows != 3 {
+		t.Fatalf("unexpected transitions %d", rows)
+	}
+	// Move the observations together into yesterday, keeping the Beijing day.
+	sql("UPDATE operations_membership SET observed_at=observed_at-interval '24 hours'")
+	sql("UPDATE operations_sampling SET day=day-1,last_sample=last_sample-interval '24 hours'")
+	r := report("7", 200)
+	if len(r.Membership) != 1 || r.Membership[0] != (store.MembershipDay{Day: r.End, Left: 1, Returned: 1, SameDay: 1}) {
+		t.Fatalf("intraday history %+v", r.Membership)
+	}
+	sql("UPDATE operations_sampling SET continuous=true")
+	sql("UPDATE edge_plans SET follow=false")
+	check(f.db.SampleOperations(ctx))
+	sql("UPDATE operations_membership SET observed_at=observed_at-interval '24 hours' WHERE change='left' AND observed_at>(SELECT max(last_sample) FROM operations_sampling WHERE day<(now() AT TIME ZONE 'Asia/Shanghai')::date)")
+	sql("UPDATE edge_plans SET follow=true")
+	check(f.db.SampleOperations(ctx))
+	check(f.conn.QueryRow(ctx, "SELECT count(*) FROM operations_membership WHERE change='returned' AND NOT same_day").Scan(&rows))
+	if rows != 1 {
+		t.Fatal("overnight return counted as same day")
+	}
 	sql("UPDATE edge_plans SET follow=false")
 	if r := report("90", 200); r.Managed != 0 || r.RenewalOnly != 1 {
 		t.Fatal("manual counted")
@@ -134,6 +168,9 @@ func TestAdminOperations(t *testing.T) {
 		t.Fatalf("immature sample %+v", r.Delivery)
 	}
 	sql("INSERT INTO operations_exclusions(owner_id) VALUES($1)", f.user)
+	if r := report("7", 200); len(r.Membership) != 1 || r.Membership[0] != (store.MembershipDay{Day: r.End, Complete: true}) {
+		t.Fatal("excluded transitions", r.Membership)
+	}
 	if r := report("month", 200); r.OldestIncidentMinutes != nil || r.Enabled != 0 || r.Excluded != 2 || len(r.Delivery) != 0 {
 		t.Fatal("excluded user counted")
 	}
