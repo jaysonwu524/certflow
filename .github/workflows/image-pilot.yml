@@ -16,7 +16,7 @@ jobs:
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
         with:
@@ -28,4 +28,5 @@ jobs:
       - name: Upgrade v1.1.2 to v2.0.0-rc.1 and restore v1.1.2
         env:
           PILOT_WATCHDOG: '1'
+          PILOT_AGENT: '1'
         run: bash deploy/pilot/run.sh

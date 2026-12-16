@@ -32,6 +32,14 @@ CERTFLOW_TEST_PG_BACKUP=1 go test -v -count=1 ./internal/store -run '^TestUpgrad
 
 该演练不触发真实签发、云同步或群通知。加密材料校验由上面的存储层测试覆盖。
 
+使用 Go 1.26 和支持 `req -addext` 的 OpenSSL，可运行与双架构 CI 相同的完整演练。
+
+```bash
+PILOT_WATCHDOG=1 PILOT_AGENT=1 bash deploy/pilot/run.sh
+```
+
+`PILOT_WATCHDOG` 启用[控制面停机与告警恢复](./watchdog.md)。`PILOT_AGENT` 在候选库中加入一张独立、无绑定的合成证书。独立容器使用两张临时证书分别提供站点 TLS 和控制台 HTTPS 代理，非特权 Agent 通过真实控制台完成注册和轮换。仅关闭设备访问控制台的代理，等待 90 秒离线后重复提交同一核验，恢复连接并核对原任务与站点指纹。再用同一身份重启进程，核验新任务，最后检查停用撤销与待办取消。数据库最终应有两条核验成功、一条取消，部署任务仍为零。此流程覆盖 Linux 进程重启，跨主机网络和系统服务自启需单独验证。
+
 ## 发布和试点升级
 
 1. 按[发布链路](./deployment.md#发布链路)核对 main 提交、标签和 Actions 结果。记录控制面和控制台两个 GHCR 镜像的摘要，确认均含 linux/amd64 和 linux/arm64。记录旧镜像摘要与配置以便回退。

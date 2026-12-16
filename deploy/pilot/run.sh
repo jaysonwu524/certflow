@@ -33,7 +33,7 @@ cleanup() {
   if [[ -n "${observer:-}" ]]; then
     docker rm -f "$observer" >/dev/null || true
   fi
-  rm -f "$pilot_dir/watchdog"
+  rm -f "$pilot_dir/watchdog" "$pilot_dir/agent" "$pilot_dir"/{site,console}.{key,pem}
   compose down --volumes --timeout 10
   rm -f "$pilot_dir/legacy.dump"
   rmdir "$pilot_dir"
@@ -100,6 +100,36 @@ test_watchdog() {
   echo "Isolated outage, webhook retry, deduplication and recovery passed"
 }
 
+test_agent() {
+  local arch name san fingerprint
+  arch=$(docker version --format '{{.Server.Arch}}')
+  (cd ../../apps/agent && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" GOWORK=off \
+    go build -o "$pilot_dir/agent" ./cmd/certflow-agent)
+  chmod 755 "$pilot_dir/agent"
+  for name in site console; do
+    san=DNS:agent.example.test
+    if [[ "$name" == console ]]; then san=IP:127.0.0.1; fi
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 60 \
+      -subj "/CN=pilot-$name" -addext "subjectAltName=$san" \
+      -keyout "$pilot_dir/$name.key" -out "$pilot_dir/$name.pem"
+  done
+  fingerprint=$(openssl x509 -in "$pilot_dir/site.pem" -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1)
+  [[ "$fingerprint" =~ ^[0-9a-f]{64}$ ]]
+  db -v fingerprint="$fingerprint" < agent.sql
+  observer="${project}-agent"
+  docker run --name "$observer" --init --network "${project}_default" -e PILOT_PASSWORD \
+    --mount "type=bind,src=$pilot_dir/agent,dst=/pilot-agent,readonly" \
+    --mount "type=bind,src=$pilot_dir/site.pem,dst=/site.pem,readonly" \
+    --mount "type=bind,src=$pilot_dir/site.key,dst=/site.key,readonly" \
+    --mount "type=bind,src=$pilot_dir/console.pem,dst=/console.pem,readonly" \
+    --mount "type=bind,src=$pilot_dir/console.key,dst=/console.key,readonly" \
+    --mount "type=bind,src=$PWD/agent.mjs,dst=/pilot.mjs,readonly" \
+    --entrypoint node "$CERTFLOW_CONSOLE_IMAGE" /pilot.mjs
+  docker rm "$observer" >/dev/null
+  observer=''
+  [[ "$(db -c "SELECT string_agg(state, ',' ORDER BY created_at) FROM agent_checks")" == verified,verified,cancelled ]]
+}
+
 observer=''
 stable
 trap cleanup EXIT
@@ -124,6 +154,9 @@ else
   compose restart control-plane
 fi
 probe candidate
+if [[ "${PILOT_AGENT:-0}" == 1 ]]; then
+  test_agent
+fi
 compose stop console control-plane
 verify 45
 
