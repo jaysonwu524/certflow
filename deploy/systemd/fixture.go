@@ -1,4 +1,4 @@
-// Standalone loopback fixture for the service lifecycle test. The image pilot
+// Isolated HTTPS fixture for the service lifecycle tests. The image pilot
 // separately exercises the real Console, queue and control plane.
 package main
 
@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -20,6 +21,8 @@ import (
 )
 
 func main() {
+	vm := flag.Bool("vm", false, "listen on the private guest link and check two successive site fingerprints")
+	flag.Parse()
 	const id = "aa7fe0cc-f898-469b-ad6e-64e95954e0fd"
 	var token [32]byte
 	_, _ = rand.Read(token[:])
@@ -28,10 +31,27 @@ func main() {
 	var mu sync.Mutex
 	var fingerprint string
 	s := httptest.NewUnstartedServer(nil)
+	host := "example.com"
+	if *vm {
+		host = "agent.example.test"
+		_ = s.Listener.Close()
+		l, err := net.Listen("tcp4", "192.0.2.1:8443")
+		if err != nil {
+			log.Fatal(err)
+		}
+		s.Listener = l
+	}
 	port := s.Listener.Addr().(*net.TCPAddr).Port
+	var latest string
 	s.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
+		if *vm && r.Method == "GET" && r.URL.Path == "/observed" {
+			// Only a signed poll can advance this value. Never echo the
+			// enrollment observation as proof that the service started.
+			_, _ = io.WriteString(w, latest)
+			return
+		}
 		var m struct {
 			ID, Grant, Action, Host, Observed string
 			Port                              int
@@ -40,8 +60,8 @@ func main() {
 		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
 		sig, _ := base64.StdEncoding.DecodeString(r.Header.Get("X-Agent-Signature"))
 		if err != nil || r.Method != "POST" || r.URL.Path != "/api/agent/v1" ||
-			json.Unmarshal(raw, &m) != nil || m.ID != id || m.Host != "example.com" ||
-			m.Port != port || m.Observed != fingerprint || len(m.Key) != ed25519.PublicKeySize ||
+			json.Unmarshal(raw, &m) != nil || m.ID != id || m.Host != host ||
+			m.Port != port || (!*vm && m.Observed != fingerprint) || len(m.Key) != ed25519.PublicKeySize ||
 			!ed25519.Verify(m.Key, append([]byte("certflow-agent/v1\n"), raw...), sig) {
 			log.Fatal("invalid TLS observation or signed request")
 		}
@@ -52,6 +72,8 @@ func main() {
 			device = m.Key
 		} else if m.Action != "poll" || !device.Equal(ed25519.PublicKey(m.Key)) {
 			log.Fatal("unexpected action or device identity changed")
+		} else {
+			latest = m.Observed
 		}
 		fmt.Println(m.Action)
 		_, _ = io.WriteString(w, `{"generation":1}`)
