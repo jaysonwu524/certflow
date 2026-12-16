@@ -1,5 +1,6 @@
 COMPOSE_DEV = docker compose -f deploy/compose/docker-compose.yml
 CONTROL_PLANE_DIR = apps/control-plane
+AGENT_DIR = apps/agent
 CONSOLE_DIR = apps/console
 
 .PHONY: help
@@ -43,6 +44,16 @@ control-plane-test-coverage: ## 生成 Control Plane 覆盖率报告
 control-plane-lint: ## 运行 Control Plane 静态检查
 	cd $(CONTROL_PLANE_DIR) && go vet ./...
 
+.PHONY: agent-build agent-test agent-lint
+agent-build: ## 构建只读 TLS Agent
+	cd $(AGENT_DIR) && go build -o certflow-agent ./cmd/certflow-agent
+
+agent-test: ## 运行 Agent 测试
+	cd $(AGENT_DIR) && go test ./...
+
+agent-lint: ## 检查 Agent 代码
+	cd $(AGENT_DIR) && go vet ./...
+
 .PHONY: dbinit-run
 dbinit-run: ## 使用 .env 创建外部 PostgreSQL 数据库
 	@set -a; [ -f .env ] || { echo "缺少 .env，请先运行 make setup"; exit 1; }; . ./.env; set +a; cd $(CONTROL_PLANE_DIR) && go run ./cmd/dbinit
@@ -62,13 +73,14 @@ run: db-up ## 启动本地数据库、Control Plane 和 Console
 	@set -a; [ -f .env ] || { echo "缺少 .env，请先运行 make setup"; exit 1; }; . ./.env; set +a; (cd $(CONTROL_PLANE_DIR) && go run ./cmd/certflow) &
 	@cd $(CONSOLE_DIR) && npm run dev
 
-test: control-plane-test ## 运行当前自动化测试
+test: control-plane-test agent-test ## 运行当前自动化测试
 
-lint: control-plane-lint console-lint ## 运行所有静态检查
+lint: control-plane-lint agent-lint console-lint ## 运行所有静态检查
 
-build: control-plane-build console-build ## 构建所有可发布应用
+build: control-plane-build agent-build console-build ## 构建所有可发布应用
 
 clean: ## 清理本地构建产物
+	rm -f $(AGENT_DIR)/certflow-agent
 	rm -f $(CONTROL_PLANE_DIR)/certflow $(CONTROL_PLANE_DIR)/dbinit
 	rm -f $(CONTROL_PLANE_DIR)/coverage.out $(CONTROL_PLANE_DIR)/coverage.html
 	rm -rf $(CONSOLE_DIR)/.next $(CONSOLE_DIR)/out
@@ -99,6 +111,7 @@ deps-update: ## 更新应用依赖
 	cd $(CONSOLE_DIR) && npm update
 
 format: ## 格式化 Go 代码
+	cd $(AGENT_DIR) && go fmt ./...
 	cd $(CONTROL_PLANE_DIR) && go fmt ./...
 
 # 旧命令兼容别名，将在后续主版本移除。

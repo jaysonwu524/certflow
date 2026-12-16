@@ -5,12 +5,16 @@ on:
     branches: [ main, develop ]
     paths:
       - 'apps/control-plane/**'
+      - 'apps/agent/**'
+      - 'contracts/agent/**'
       - 'go.work'
       - '.github/workflows/control-plane-ci.yml'
   pull_request:
     branches: [ main, develop ]
     paths:
       - 'apps/control-plane/**'
+      - 'apps/agent/**'
+      - 'contracts/agent/**'
       - 'go.work'
       - '.github/workflows/control-plane-ci.yml'
 
@@ -52,9 +56,20 @@ jobs:
       working-directory: ./apps/control-plane
       run: go vet ./...
 
+    - name: Test and build TLS agent
+      working-directory: ./apps/agent
+      env:
+        GOWORK: 'off'
+      run: |
+        go vet ./...
+        go test -race -count=1 ./...
+        go build -o "$RUNNER_TEMP/certflow-agent" ./cmd/certflow-agent
+        CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o "$RUNNER_TEMP/certflow-agent-arm64" ./cmd/certflow-agent
+
     - name: Run tests
       working-directory: ./apps/control-plane
       env:
+        CERTFLOW_TEST_AGENT: ${{ runner.temp }}/certflow-agent
         CERTFLOW_TEST_DATABASE_URL: postgres://certflow:certflow@localhost:5432/certflow_test?sslmode=disable
         DATABASE_URL: postgres://certflow:certflow@localhost:5432/certflow_test?sslmode=disable
         CERTFLOW_ENCRYPTION_KEY: dGVzdC1lbmNyeXB0aW9uLWtleS0zMi1ieXRlcwo=

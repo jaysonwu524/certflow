@@ -111,6 +111,10 @@ func localizedErrorMessage(locale, code, fallback string) string {
 // failures. The category fallback above ensures every API error has a usable
 // Chinese rendering even when a new backend code is introduced.
 var chineseErrorMessages = map[string]string{
+	"agent_unavailable":                         "Agent 服务暂时不可用，请稍后重试。",
+	"agent_input":                               "请检查服务器名称、具体网站域名和端口。",
+	"agent_conflict":                            "请刷新 Agent 状态，核对证书覆盖范围及未完成的核验。",
+	"agent_rejected":                            "Agent 身份或任务已失效。",
 	"rollback_unavailable":                      "上一版本已失效、域名不匹配或当前版本已变更，请刷新后检查证书。",
 	"takeover_recheck":                          "资料不完整、配置已变更或预览已过期，请重新读取监听器并核对计划",
 	"takeover_occupied":                         "监听器已被占用或业务域名未被所有原证书覆盖",

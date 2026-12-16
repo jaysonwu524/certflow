@@ -33,7 +33,7 @@ export function SettingsLinks({ admin }: { admin: boolean }) {
           href: "/settings/servers",
           icon: Server,
           label: zh ? "服务器" : "Servers",
-          hint: zh ? "只读查看 1Panel 网站、证书与自动续签状态" : "View 1Panel websites, certificates and renewal settings",
+          hint: zh ? "管理 1Panel 网站与 Linux Agent 证书核验" : "Manage 1Panel websites and Linux agent TLS checks",
         },
         { href: "/dns-accounts", icon: Cable, label: t("nav.dns"), hint: t("section.dns") },
         { href: "/acme-accounts", icon: ShieldCheck, label: t("nav.acme"), hint: t("section.acme") },

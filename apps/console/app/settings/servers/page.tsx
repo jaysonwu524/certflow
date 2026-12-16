@@ -121,7 +121,10 @@ export default function Servers() {
             {zh ? "服务器" : "Servers"} · {panels.length}
           </h2>
         </div>
-        {panel && add}
+        <div className="flex flex-wrap items-center gap-3">
+          <Link href="/settings/agents">Linux Agent</Link>
+          {panel && add}
+        </div>
       </div>
       {isError && (
         <Alert status="danger" role="alert">

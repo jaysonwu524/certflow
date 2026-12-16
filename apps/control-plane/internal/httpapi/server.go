@@ -101,6 +101,7 @@ func (s *Server) Router() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	router.Get("/readyz", s.ready)
+	router.Post("/api/agent/v1", s.agentExchange)
 
 	router.Route("/api/v1/auth", func(auth chi.Router) {
 		auth.Post("/register/request-code", s.requestRegistrationCode)
@@ -178,6 +179,8 @@ func (s *Server) Router() http.Handler {
 		api.Get("/panel-plans", s.listPanelPlans)
 		api.Post("/panel-plans", s.panelPlanAction)
 		api.Post("/panel-plans/{planID}", s.panelPlanAction)
+		api.Get("/agents", s.listAgents)
+		api.Post("/agents", s.agentAction)
 		api.Get("/panels", s.listPanels)
 		api.Post("/panels", s.panelAction)
 		api.Post("/panels/{panelID}", s.panelAction)

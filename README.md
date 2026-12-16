@@ -28,7 +28,7 @@ Certificate operations often span ACME accounts, DNS credentials, certificate st
 | Automation | Supported | Renewal, upload to SSL Certificate Management, ALB updates |
 | Notifications | Supported | SSE status updates, in-app messages, email, failure Webhooks |
 | Access control | Supported | Administrator and user roles with resource ownership checks |
-| Remote Agent | Planned | Independent execution plane for managed networks |
+| [Linux Agent](apps/agent/README.md) | Read-only pilot | Local TLS certificate fingerprint verification |
 | Other providers / OIDC | Planned | Extension points are reserved for future releases |
 
 ## Architecture
@@ -39,10 +39,10 @@ flowchart LR
   C --> P[Control Plane<br/>Go API + Scheduler + Workers]
   P --> DB[(PostgreSQL)]
   P --> E[ACME / DNS / Alibaba Cloud]
-  A[Future Agent<br/>independent Go module] -->|agent.v1 outbound protocol| P
+  A[Linux Agent<br/>independent Go module] -->|agent.v1 outbound protocol| P
 ```
 
-The Console is a user interface and same-origin BFF. The Control Plane owns authentication, authorization, certificate issuance, external cloud operations, task execution, notifications, and database migrations. A future Agent will be independently deployed and must not access the Control Plane database or import its internal packages.
+The Console is a user interface and same-origin BFF. The Control Plane owns authentication, authorization, certificate issuance, external cloud operations, task execution, notifications, and database migrations. The Linux Agent runs independently and must not access the Control Plane database or import its internal packages.
 
 ## Quick Start
 
@@ -106,10 +106,10 @@ For Alibaba Cloud RDS or another managed PostgreSQL service, use the external da
 
 ## Roadmap
 
-- Independent remote Agent for private networks and managed hosts
+- Review of certificate delivery to Linux agents and a standalone Nginx deployment pilot
 - Additional DNS, certificate store, and load balancer providers
 - OIDC / SSO and richer organization-level access control
-- OpenAPI-driven client generation and a versioned Agent protocol implementation
+- OpenAPI-driven client generation
 
 ## Community and License
 

@@ -2,7 +2,20 @@
 
 此目录用于保存 Console 与 Control Plane 之间的版本化 API 契约。引入 OpenAPI 后，规范文件命名为 `openapi.v1.yaml`，并由 CI 生成 Console 类型和客户端代码。
 
-在契约落地前，现有 Next.js BFF 路由只代理 `/api/v1`，不得把控制面内部数据库模型作为跨应用契约。
+控制台用户 API 通过 Next.js BFF 代理到 `/api/v1`。独立的 [Agent v1](../agent/v1/README.md) 设备接口使用原始签名字节，不透传用户 Cookie。控制面内部数据库模型不得作为跨应用契约。
+
+### Linux Agent
+
+`GET /api/v1/agents` 仅返回当前用户的 `agents` 和可选 `certificates`。每个设备含状态、最近心跳、观测指纹和最近一次 `check`（可为空）。`check.current` 标记该目标版本是否仍有效。列表不会返回注册码或密钥。
+
+`POST /api/v1/agents` 接收以下 `action`。输入不合法返回 422，状态冲突或资源不属于当前用户返回 409。响应禁止缓存。
+
+| action | 输入 | 效果 |
+| --- | --- | --- |
+| `invite` | `name`、`host`、`port` | 201 返回 `id`、`expires` 和一次性 `code` |
+| `check` | 设备 `id`、证书 UUID `certificate`、幂等 UUID `request` | 204 表示请求已受理。重复请求须使用同一证书 |
+| `cancel` | 设备 `id`、任务 UUID `check` | 204 取消指定未完成任务 |
+| `disable` | 设备 `id` | 204 撤销注册或身份并取消未完成任务 |
 
 ### GET /api/v1/workspace
 
