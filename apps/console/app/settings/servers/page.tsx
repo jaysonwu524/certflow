@@ -26,6 +26,7 @@ import { ApiError } from "@/lib/api-error";
 import { formatDate, formatDateTime } from "@/lib/presentation";
 import Link from "@/components/ui/app-link";
 import { SitePreflight } from "./site-preflight";
+import { LegacySiteCheck } from "./legacy-site-check";
 import type { Certificate, Panel } from "@/lib/panel";
 
 type Action = "create" | "rotate" | "remove" | "refresh";
@@ -124,6 +125,7 @@ export default function Servers() {
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <Link href="/settings/agents">Linux Agent</Link>
+          <LegacySiteCheck />
           {panel && add}
         </div>
       </div>
@@ -143,7 +145,7 @@ export default function Servers() {
         <Card className="flow-panel">
           <EmptyState className="gap-4 py-10">
             <Server size={32} />
-            <h2>{zh ? "接入 1Panel 网站" : "Connect 1Panel websites"}</h2>
+            <h2>{zh ? "接入 1Panel v2 网站" : "Connect 1Panel v2 websites"}</h2>
             <p className="text-sm">
               {zh
                 ? "查看网站绑定、证书有效期和自动续签状态。现有网站配置保持不变。"

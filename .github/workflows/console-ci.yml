@@ -35,6 +35,9 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@v5
 
+    - name: Test the 1Panel v1 read-only export
+      run: python3 -B -m unittest discover -s apps/console/tests -p 'test_onepanel_v1.py'
+
     - name: Set up Node.js
       uses: actions/setup-node@v5
       with:
