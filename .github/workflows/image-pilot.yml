@@ -1,0 +1,21 @@
+name: CertFlow image upgrade and restore
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'deploy/pilot/**'
+      - '.github/workflows/image-pilot.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Upgrade v1.1.2 to v2.0.0-rc.1 and restore v1.1.2
+        run: bash deploy/pilot/run.sh
