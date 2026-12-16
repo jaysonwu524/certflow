@@ -1,6 +1,7 @@
 "use client";
 
 import { Button, Card, Chip, Input, Label, ListBox, Table, TextField } from "@heroui/react";
+import { MonthlyReview } from "./monthly-review";
 import { PilotReview, type Review } from "./pilot-review";
 import { defaults, quote, type Allowance } from "./pricing";
 import { useState } from "react";
@@ -420,6 +421,15 @@ export function PricingSimulation({ report: { allowances, cost, review } }: { re
         )}
       </Card>
       <PilotReview review={review} plans={monthly} profitable={pricing?.profitable ?? null} />
+      <MonthlyReview
+        key={cost.month}
+        month={cost.month}
+        metric={metric}
+        tiered={tiered}
+        annual={annual}
+        terms={terms}
+        valid={!!pricing}
+      />
     </>
   );
 }

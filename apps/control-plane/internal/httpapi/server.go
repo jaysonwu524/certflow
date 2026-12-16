@@ -133,6 +133,8 @@ func (s *Server) Router() http.Handler {
 		api.Get("/admin/dashboard", s.adminDashboard)
 		api.Get("/admin/operations", s.adminOperations)
 		api.Put("/admin/operations/cost", s.saveOperationsCost)
+		api.Get("/admin/operations/reviews", s.operationReviews)
+		api.Post("/admin/operations/reviews", s.operationReviews)
 		api.Get("/admin/observability", s.adminObservability)
 		api.Get("/cloud-credentials", s.listCloudCredentials)
 		api.Post("/cloud-credentials", s.createCloudCredential)

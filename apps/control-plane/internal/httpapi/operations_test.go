@@ -281,3 +281,51 @@ func TestOperationsAssessment(t *testing.T) {
 		t.Fatalf("missing day %+v", review)
 	}
 }
+
+func TestMonthlyReview(t *testing.T) {
+	f := newLifecycleFixture(t)
+	const path = "/admin/operations/reviews"
+	f.request("GET", path, nil, 403, nil)
+	f.request("POST", path, nil, 403, nil)
+	admin, err := f.db.CreateUser(f.ctx, "review@example.test", "test")
+	f.check(err)
+	sql := func(stmt string, args ...any) { t.Helper(); _, err := f.conn.Exec(f.ctx, stmt, args...); f.check(err) }
+	sql("UPDATE users SET role='admin' WHERE id=$1", admin.ID)
+	session, err := f.db.CreateSession(f.ctx, admin, time.Hour)
+	f.check(err)
+	call := func(method string, input any, want int) store.ReviewHistory {
+		t.Helper()
+		data, err := json.Marshal(input)
+		f.check(err)
+		req := httptest.NewRequest(method, "/api/v1"+path, bytes.NewReader(data))
+		req.AddCookie(&http.Cookie{Name: accessCookieName, Value: session.Token})
+		w := httptest.NewRecorder()
+		f.server.Router().ServeHTTP(w, req)
+		if w.Code != want || w.Header().Get("Cache-Control") != "private, no-store" {
+			t.Fatalf("review %d expected %d", w.Code, want)
+		}
+		var history store.ReviewHistory
+		if want == 200 {
+			f.check(json.Unmarshal(w.Body.Bytes(), &history))
+		}
+		return history
+	}
+	r, err := f.db.AdminOperations(f.ctx, "month")
+	f.check(err)
+	in := store.ReviewInput{Offer: "V1", Benefits: "Managed TLS", Metric: "sites", Free: 3, Price: 3900, Increment: 500, Conversion: 2500, Interviewed: 5, Interested: 6, Objection: "price", Incidents: "unknown", Decision: "observe", Month: r.Cost.Month}
+	call("POST", in, 422)
+	in.Interested = 3
+	call("POST", in, 204)
+	call("POST", in, 409)
+	in.Revision = 1
+	in.Offer = "V2"
+	sql("INSERT INTO operations_costs(month,fixed,variable,minutes,hourly) VALUES($1::text::date,20000,0,0,0)", in.Month+"-01")
+	call("POST", in, 204)
+	h := call("GET", nil, 200)
+	if len(h.Items) != 2 || h.Items[0].Input.Revision != 2 || h.Items[0].Cost.Total == nil || *h.Items[0].Cost.Total != 20000 || h.Items[1].Input.Offer != "V1" || h.Items[1].Cost.Total != nil || h.Items[1].Usage != nil {
+		t.Fatalf("snapshot changed %+v", h)
+	}
+	sql("UPDATE users SET role='user' WHERE id=$1", admin.ID)
+	call("GET", nil, 403)
+	call("POST", in, 403)
+}

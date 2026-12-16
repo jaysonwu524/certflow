@@ -137,6 +137,10 @@ func loadAssessment(ctx context.Context, tx pgx.Tx, out *Operations, start, end 
 	if err := tx.QueryRow(ctx, activationSQL, start, end).Scan(&a.Pending, &a.Unknown, &a.Eligible, &a.Issued, &a.Delivered, &a.Verified, &a.RenewalOnly, &a.MedianHours); err != nil {
 		return err
 	}
+	return loadAllowances(ctx, tx, out)
+}
+
+func loadAllowances(ctx context.Context, tx pgx.Tx, out *Operations) error {
 	if out.Cost.Covered != out.Cost.Days {
 		return nil
 	}

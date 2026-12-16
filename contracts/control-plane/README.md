@@ -44,6 +44,16 @@
 - 年付按每档月价乘 12 再减免，年费四舍五入到分，收入按 12 个月分摊。预计付费人数按两档共用转化率计算。盈亏平衡按候选档位占比加权，向上取整。移除一名最高价候选后保留全部基线成本，按同一转化率重新试算。
 - `review` 独立于看板筛选周期。首次托管月末满 90 日后，才计入批数 `months` 和账号数 `eligible`。观察日缺样 `missing` 单列。近 90 个完整日按调度续期账号 `owners`、已观测到期轮次 `due`、按期完成数 `onTime`、快照天数 `days` 分别评估。日快照覆盖无法保证采集了全部续期轮次。访谈意愿和重大事故需另行核实。
 
+### GET / POST /api/v1/admin/operations/reviews
+
+仅管理员可访问，响应禁止缓存。GET 按月份、版本倒序返回 `items`，从 `offset` 开始最多取 13 条。控制台展示前 12 条，第 13 条用于判断能否翻页。
+
+POST 追加上个北京时间自然月的复盘。传入 `month`、该月最新 `revision`（首次为 0）、报价版本 `offer` 和权益 `benefits`。计价参数为 `metric`（sites、targets 或 addon）、`free`（1、3、5，附加包用 0）、`annual`、月价 `price`、可空高档月价 `premium`、增量成本 `increment`、年付减免 `discount` 和假设转化率 `conversion`。金额用人民币分，百分比用基点。
+
+每一版单独填写同一报价下去重受访账号数 `interviewed`、愿意试用数 `interested` 和主要拒绝原因 `objection`（none、price、benefits、need、trust、unknown）。不收集受访账号标识。严重事故核查 `incidents` 由管理员填报 unknown、clear 或 open。复盘结论 `decision` 可选 observe、revise 或 discuss，仅作内部记录。
+
+服务端在同一事务读取保存时的月成本、候选规模及 90 日运营数据。保存成功返回 204，月份或版本冲突返回 409，填报不合法返回 422。旧版记录保持原样。查看历史时以已保存的参数和数据重算预估收入及余额。缺失的成本和用量不按零处理。
+
 ### PUT /api/v1/admin/operations/cost
 
 管理员按月整体替换本实例承担的服务成本。请求包含 `month`（YYYY-MM，仅上个自然月）、`revision`（初次填 0，此后使用最近读到的版本）、`fixed`、`variable`、`minutes` 和 `hourly`。费用与时薪用人民币分，支持时长用分钟。未知值填 null，缺省字段也会清空。数值必须为非负整数。固定和变动费用各不超过 1000 亿分，时薪不超过 1 亿分，工时不超过 100 万分钟。

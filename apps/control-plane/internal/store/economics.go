@@ -121,11 +121,14 @@ func loadEconomics(ctx context.Context, tx pgx.Tx, out *Operations, end time.Tim
 		out.Growth = g
 	}
 	// Costs always use the last closed calendar month, including on rolling reports.
-	c := &out.Cost
+	return loadMonthlyCost(ctx, tx, &out.Cost, end)
+}
+
+func loadMonthlyCost(ctx context.Context, tx pgx.Tx, c *MonthlyCost, end time.Time) error {
 	start := end.AddDate(0, -1, 0)
 	c.Month = start.Format("2006-01")
 	c.Days = end.AddDate(0, 0, -1).Day()
-	err = tx.QueryRow(ctx, `SELECT count(DISTINCT c.day),count(d.owner_id)
+	err := tx.QueryRow(ctx, `SELECT count(DISTINCT c.day),count(d.owner_id)
  FROM operations_closed_days c LEFT JOIN operations_daily d USING(day)
  WHERE c.day>=$1::text::date AND c.day<$2::text::date`, start.Format(time.DateOnly), end.Format(time.DateOnly)).Scan(&c.Covered, &c.AccountDays)
 	if err != nil {
