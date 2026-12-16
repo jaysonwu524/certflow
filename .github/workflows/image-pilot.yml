@@ -11,11 +11,21 @@ permissions:
 
 jobs:
   pilot:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: apps/control-plane/go.mod
+          cache: false
       - name: Upgrade v1.1.2 to v2.0.0-rc.1 and restore v1.1.2
+        env:
+          PILOT_WATCHDOG: '1'
         run: bash deploy/pilot/run.sh

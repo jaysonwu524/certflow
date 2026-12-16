@@ -30,6 +30,10 @@ compose() {
 }
 
 cleanup() {
+  if [[ -n "${observer:-}" ]]; then
+    docker rm -f "$observer" >/dev/null || true
+  fi
+  rm -f "$pilot_dir/watchdog"
   compose down --volumes --timeout 10
   rm -f "$pilot_dir/legacy.dump"
   rmdir "$pilot_dir"
@@ -59,6 +63,44 @@ verify() {
   echo "Verified schema $1, policy counts, no unexpected runs or jobs"
 }
 
+await_watchdog() {
+  local deadline=$((SECONDS + $2))
+  while (( SECONDS < deadline )); do
+    if docker logs "$observer" 2>&1 | grep -Fx "$1" >/dev/null; then
+      echo "Watchdog milestone $1"
+      return
+    fi
+    [[ "$(docker inspect --format '{{.State.Running}}' "$observer")" == true ]] || break
+    sleep 2
+  done
+  docker logs "$observer"
+  echo "Watchdog milestone missing: $1" >&2
+  return 1
+}
+
+test_watchdog() {
+  local arch
+  arch=$(docker version --format '{{.Server.Arch}}')
+  (cd ../../apps/control-plane && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" GOWORK=off \
+    go build -o "$pilot_dir/watchdog" ./cmd/watchdog)
+  observer=$(docker run -d --network "${project}_default" \
+    --mount "type=bind,src=$pilot_dir/watchdog,dst=/pilot-watchdog,readonly" \
+    --mount "type=bind,src=$PWD/watchdog.mjs,dst=/pilot.mjs,readonly" \
+    --entrypoint node "$CERTFLOW_CONSOLE_IMAGE" /pilot.mjs)
+  await_watchdog STOP_CONTROL 45
+  compose stop control-plane
+  await_watchdog START_CONTROL 320
+  compose start control-plane
+  await_watchdog WATCHDOG_PASS 140
+  docker logs "$observer"
+  [[ "$(docker wait "$observer")" == 0 ]]
+  docker rm "$observer" >/dev/null
+  observer=''
+  [[ "$(db -c 'SELECT count(*) FROM monitor_incidents')" == 0 ]]
+  echo "Isolated outage, webhook retry, deduplication and recovery passed"
+}
+
+observer=''
 stable
 trap cleanup EXIT
 compose config --format json | jq -e '.networks.default.internal == true and
@@ -76,7 +118,11 @@ candidate
 compose up -d --wait --wait-timeout 100
 probe candidate
 verify 45
-compose restart control-plane
+if [[ "${PILOT_WATCHDOG:-0}" == 1 ]]; then
+  test_watchdog
+else
+  compose restart control-plane
+fi
 probe candidate
 compose stop console control-plane
 verify 45
