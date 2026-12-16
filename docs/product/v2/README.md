@@ -1,6 +1,6 @@
 # CertFlow 2.0 · 证书托管设计
 
-**候选版 v2.0.0-rc.1 · 2026-12-16**　[验收进度](./delivery.md#remaining) · [试点记录表](./pilot.md) · [工程设计](./engineering.md) · [运营看板](./operations.md) · [交互原型](./prototype.html)
+**候选版 v2.0.0-rc.2 · 2026-12-16**　[验收进度](./delivery.md#remaining) · [试点记录表](./pilot.md) · [工程设计](./engineering.md) · [运营看板](./operations.md) · [交互原型](./prototype.html)
 
 本页说明产品目标与交互设计。正式版仍为 v1.1.2。候选版范围与待验证项见验收进度，接口和操作以[控制面契约](../../../contracts/control-plane/README.md)及[运行配置](../../operations/configuration.md)为准。原型仅使用内存中的演示数据，下载后可用浏览器打开。
 

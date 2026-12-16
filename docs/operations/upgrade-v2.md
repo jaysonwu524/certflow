@@ -1,4 +1,4 @@
-# 从 v1.1.2 升级到 CertFlow 2.0
+# 从 v1.1.2 或 rc.1 升级到 CertFlow 2.0 rc.2
 
 截至 2026-12-16，已完成本地与 GitHub Actions 隔离验证。实际接入范围见[候选版验收清单](../product/v2/delivery.md#remaining)。正式镜像及生产观察结果另行记录。
 
@@ -11,9 +11,9 @@
 | 续期与部署 | 本地 CA、模拟 DNS、ACME、阿里云和 1Panel 接口，真实本地 OpenResty 1.27.1.2 和 Nginx 1.31.11 | ALB、CDN、DCDN、OSS 和面板实际版本、授权与传播仍需非生产试点 |
 | 独立工具与通知 | 双架构 Watchdog 与 Agent 隔离演练，amd64 Ubuntu 虚拟机重启，Linux 本地 Nginx 回归 | 远程 Agent 只读。实际跨主机私网、真实群回执和真实面板仍待试点 |
 
-## 候选版之后的运营统计迁移
+## rc.2 的运营统计迁移
 
-已发布的 v2.0.0-rc.1 仍使用 045，下方固定镜像演练继续核对 045。包含 046 的新构建需要核对迁移版本 46 且 dirty 为 false。046 增加首次接入来源和按项标注成本来源的能力。来源从升级后开始记录，升级前的注册、金额与复盘不会自动获得来源标记。升级后核对上月成本、历史复盘及[分组定义](../../contracts/control-plane/README.md#7-日接入与计价试算)。
+v2.0.0-rc.1 使用 045，v2.0.0-rc.2 使用 046。046 增加首次接入来源和按项标注成本来源的能力。来源从升级后开始记录，升级前的注册、金额与复盘不会自动获得来源标记。升级后核对上月成本、历史复盘及[分组定义](../../contracts/control-plane/README.md#7-日接入与计价试算)。
 
 ## 在隔离库复现升级和回退
 
@@ -28,11 +28,13 @@ CERTFLOW_TEST_PG_BACKUP=1 go test -v -count=1 ./internal/store -run '^TestUpgrad
 
 ## 用已发布镜像做隔离演练
 
-在仓库根目录用 Docker Compose 2.24.4 及以上版本、Bash、OpenSSL 和 jq 执行 `bash deploy/pilot/run.sh`。也可通过 [GitHub Actions](../../.github/workflows/image-pilot.yml) 执行同一脚本。脚本按 GHCR 摘要固定 v1.1.2 与 v2.0.0-rc.1，创建随机项目、私有网络和临时卷，使用合成账号、待签发证书和四种绑定。测试结束时清理该项目。无需生产配置。
+在仓库根目录用 Docker Compose 2.24.4 及以上版本、Bash、OpenSSL 和 jq 执行 `bash deploy/pilot/run.sh`。也可通过 [GitHub Actions](../../.github/workflows/image-pilot.yml) 执行同一脚本。脚本按 GHCR 摘要固定 v1.1.2、v2.0.0-rc.1 和 v2.0.0-rc.2，创建随机项目、私有网络和临时卷，使用合成账号、待签发证书和四种绑定。测试结束时清理该项目。无需生产配置。
 
 1. 在 v1.1.2 完成首次登录和改密，检查证书页，停写后导出 027 数据库。
-2. 启动候选版，核对 045 台账、工作台、普通用户和管理员权限、接管清单。重启控制面再查一次，确认没有意外任务。
-3. 将备份恢复到另一空库，用旧版重新登录并验证原绑定和台账。
+2. 将副本升级到 rc.1，录入上月成本并保存复盘，停写后备份 045。再升级到 rc.2，确认来源为空、成本为 260 元。补录来源并修订成本至 270.25 元，确认原复盘仍为 260 元，普通用户写入返回 403，重复修订返回 409。
+3. 将 045 备份恢复到新库，使用 rc.1 登录，核对成本、复盘和四条绑定。
+4. 将原始 027 库直接升级至 rc.2，检查 046 台账、工作台、运营权限和接管清单。重启控制面后复核，确认没有意外任务。
+5. 将 027 备份恢复到另一空库，用 v1.1.2 登录并核对原绑定和台账。
 
 该演练不触发真实签发、云同步或群通知。加密材料校验由上面的存储层测试覆盖。
 
@@ -49,17 +51,17 @@ Linux 主机需要后台常驻时，参阅[只读 Agent 的 systemd 用户服务
 ## 发布和试点升级
 
 1. 按[发布链路](./deployment.md#发布链路)核对 main 提交、标签和 Actions 结果。记录控制面和控制台两个 GHCR 镜像的摘要，确认均含 linux/amd64 和 linux/arm64。记录旧镜像摘要与配置以便回退。
-2. 核对基础台账为 27 且 dirty 为 false。留存证书版本、指纹、旧策略间隔、停用状态、目标绑定和在途订单清单。等待在途任务结束，暂停入口和所有控制面写入。
+2. 核对基础台账与原版本一致（v1.1.2 为 27，rc.1 为 45）且 dirty 为 false。留存证书版本、指纹、旧策略间隔、停用状态、目标绑定和在途订单清单。等待在途任务结束，暂停入口和所有控制面写入。
 3. 按[数据库手册](./database.md#备份与恢复)备份数据库并单独保管原加密密钥。先将备份恢复至隔离库验证。自带 PostgreSQL 可用下方命令生成自定义格式备份。使用 RDS 时记录可恢复时间点和快照标识。
-4. 在试点配置中同时固定两个新镜像。检查 `CERTFLOW_1PANEL_WRITE_IDS`，未授权写入时保持为空。按部署手册重建服务，从 v1.1.2 升级到包含 046 的构建时，控制面自动执行 028 至 046。从 rc.1 升级时只执行 046。
-5. 确认 `/healthz`、`/readyz` 返回 200，迁移台账与目标镜像一致（rc.1 为 45，包含 046 的构建为 46）且 dirty 为 false。用对应账号查看 `GET /api/v1/takeovers` 的存量绑定。核对停用任务、手动站点、续期间隔、订单数和监听器指纹。检查普通用户无权访问运营统计。
+4. 在试点配置中同时固定两个新镜像。检查 `CERTFLOW_1PANEL_WRITE_IDS`，未授权写入时保持为空。按部署手册重建服务，从 v1.1.2 升级到 rc.2 时，控制面自动执行 028 至 046。从 rc.1 升级时只执行 046。
+5. 确认 `/healthz`、`/readyz` 返回 200，rc.2 的迁移台账为 46且 dirty 为 false。用对应账号查看 `GET /api/v1/takeovers` 的存量绑定。核对停用任务、手动站点、续期间隔、订单数和监听器指纹。检查普通用户无权访问运营统计。
 6. 至少观察一个续期检查周期和两次巡检。记录签发订单、部署回执、各层 TLS 指纹、失败和恢复事件。对实际接入的产品分别记录结果。
 
 ```bash
 umask 077
 docker compose --env-file .env.production -f deploy/compose/docker-compose.prod.yml exec -T postgres \
-  sh -c 'pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > certflow-v112.dump
-pg_restore --list certflow-v112.dump
+  sh -c 'pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > certflow-pre-upgrade.dump
+pg_restore --list certflow-pre-upgrade.dump
 ```
 
 ## 回退
@@ -68,8 +70,8 @@ pg_restore --list certflow-v112.dump
 
 ```bash
 pg_restore --exit-on-error --single-transaction --no-owner --no-privileges \
-  --dbname="service=certflow_restore" certflow-v112.dump
+  --dbname="service=certflow_restore" certflow-pre-upgrade.dump
 psql "service=certflow_restore" -X -c 'SELECT version, dirty FROM schema_migrations'
 ```
 
-确认台账为 27 且 dirty 为 false。将旧版双镜像指向恢复库并沿用原加密密钥。先核对备份后已发生的签发、云配置和面板变更，避免重新派发已完成的操作。数据库回退无法自动恢复外部证书。确认旧绑定、指纹和可用性后再恢复流量。
+确认台账与备份版本一致（v1.1.2 为 27，rc.1 为 45）且 dirty 为 false。将旧版双镜像指向恢复库并沿用原加密密钥。先核对备份后已发生的签发、云配置和面板变更，避免重新派发已完成的操作。数据库回退无法自动恢复外部证书。确认旧绑定、指纹和可用性后再恢复流量。

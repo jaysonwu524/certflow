@@ -20,9 +20,14 @@ stable() {
   CERTFLOW_CONSOLE_IMAGE=ghcr.io/jaysonwu524/certflow-console@sha256:1bb6b23b05e0d4b6728314126903a310bca060b65404283d0d83b7ac39fe9b18
 }
 
-candidate() {
+previous_candidate() {
   CERTFLOW_CONTROL_PLANE_IMAGE=ghcr.io/jaysonwu524/certflow-control-plane@sha256:2650970740a85a0cfc554ee7097600f1b7e0f200206780a1687141bf55145fb0
   CERTFLOW_CONSOLE_IMAGE=ghcr.io/jaysonwu524/certflow-console@sha256:d95de614c253f3c1d3c3b1a27b3795ba20ef7d63aff8c28e4759d54994101a75
+}
+
+candidate() {
+  CERTFLOW_CONTROL_PLANE_IMAGE=ghcr.io/jaysonwu524/certflow-control-plane@sha256:db7e4254ae679b2868a2e84770d4e92686d1699798caff67b99eb6545fcf4ec1
+  CERTFLOW_CONSOLE_IMAGE=ghcr.io/jaysonwu524/certflow-console@sha256:d53004658b82f4e0b547a81d8beb28ef3188136b1ffadb92034c2b76d2d8cee1
 }
 
 compose() {
@@ -35,12 +40,17 @@ cleanup() {
   fi
   rm -f "$pilot_dir/watchdog" "$pilot_dir/agent" "$pilot_dir"/{site,console}.{key,pem}
   compose down --volumes --timeout 10
-  rm -f "$pilot_dir/legacy.dump"
+  rm -f "$pilot_dir/legacy.dump" "$pilot_dir/rc1.dump"
   rmdir "$pilot_dir"
 }
 
 db() {
   compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -Atq -U pilot -d "$POSTGRES_DB" "$@"
+}
+
+restore_backup() {
+  compose exec -T postgres createdb -U pilot "$1"
+  compose exec -T postgres pg_restore -U pilot --exit-on-error --single-transaction -d "$1" < "$pilot_dir/$2.dump"
 }
 
 probe() {
@@ -144,10 +154,38 @@ compose stop console control-plane
 verify 27
 compose exec -T postgres pg_dump -Fc -U pilot -d pilot > "$pilot_dir/legacy.dump"
 
-candidate
-compose up -d --wait --wait-timeout 100
-probe candidate
+# Upgrade a copy through rc.1 first. Keep the original 027 database for
+# the direct route and leave the PostgreSQL container running throughout.
+restore_backup via_rc1 legacy
+export POSTGRES_DB=via_rc1
+verify 27
+previous_candidate
+compose up -d --no-deps control-plane console
+probe previous
+compose stop console control-plane
 verify 45
+compose exec -T postgres pg_dump -Fc -U pilot -d via_rc1 > "$pilot_dir/rc1.dump"
+candidate
+compose up -d --no-deps control-plane console
+probe migrated
+verify 46
+compose stop console control-plane
+
+restore_backup restored_rc1 rc1
+export POSTGRES_DB=restored_rc1
+previous_candidate
+verify 45
+compose up -d --no-deps control-plane console
+probe restored_rc1
+compose stop console control-plane
+verify 45
+
+export POSTGRES_DB=pilot
+candidate
+verify 27
+compose up -d --force-recreate --no-deps control-plane console
+probe candidate
+verify 46
 if [[ "${PILOT_WATCHDOG:-0}" == 1 ]]; then
   test_watchdog
 else
@@ -158,11 +196,10 @@ if [[ "${PILOT_AGENT:-0}" == 1 ]]; then
   test_agent
 fi
 compose stop console control-plane
-verify 45
+verify 46
 
 # Roll back into a different database. The upgraded one remains intact until cleanup.
-compose exec -T postgres createdb -U pilot restored
-compose exec -T postgres pg_restore -U pilot --exit-on-error --single-transaction -d restored < "$pilot_dir/legacy.dump"
+restore_backup restored legacy
 stable
 export POSTGRES_DB=restored
 verify 27

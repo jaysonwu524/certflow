@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Replay queued events past the first 100 updates and reconnect slow consumers before the stream skips an event.
 
 ### Upgrade
-- Upgrade both services together from v1.1.2. Back up PostgreSQL and retain the encryption key before migrations 028–046. The published v2.0.0-rc.1 images stop at 045. See the [upgrade and restore guide](docs/operations/upgrade-v2.md).
+- Upgrade both services together from v1.1.2. Back up PostgreSQL and retain the encryption key before migrations 028–046. Upgrading from v2.0.0-rc.1 to v2.0.0-rc.2 applies only migration 046. Existing cost entries and review snapshots retain their original amounts without inferred sources. See the [upgrade and restore guide](docs/operations/upgrade-v2.md).
 
 ## [1.1.2] - 2026-12-15
 
