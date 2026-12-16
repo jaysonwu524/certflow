@@ -14,11 +14,12 @@ import (
 )
 
 type PanelScope struct {
-	HTTPS  *onepanel.HTTPSSettings `json:"https,omitempty"`
-	Shared []onepanel.Site         `json:"shared"`
-	Site   onepanel.Site           `json:"site"`
-	Source *onepanel.Certificate   `json:"source"`
-	Target *PanelTarget            `json:"target"`
+	PanelVersion string                  `json:"panelVersion,omitempty"`
+	HTTPS        *onepanel.HTTPSSettings `json:"https,omitempty"`
+	Shared       []onepanel.Site         `json:"shared"`
+	Site         onepanel.Site           `json:"site"`
+	Source       *onepanel.Certificate   `json:"source"`
+	Target       *PanelTarget            `json:"target"`
 }
 
 // The unit of authorization is one website. Other consumers of a shared
@@ -120,6 +121,7 @@ func (s *Store) PanelPlans(ctx context.Context) ([]PanelPlan, error) {
 				continue
 			}
 			scope := ScopeForSite(panel.Snapshot, p.SiteID)
+			scope.PanelVersion = p.Scope.PanelVersion
 			scope.HTTPS = p.Scope.HTTPS
 			scope.Target = p.Scope.Target
 			if !reflect.DeepEqual(scope, p.Scope) {
@@ -136,11 +138,6 @@ func (s *Store) PanelPlan(ctx context.Context, id string) (PanelPlan, error) {
 		return PanelPlan{}, err
 	}
 	return pgx.CollectOneRow(rows, pgx.RowToStructByPos[PanelPlan])
-}
-
-func (s *Store) PlanConnection(ctx context.Context, id string) (origin string, generation int64, key []byte, err error) {
-	err = s.pool.QueryRow(ctx, `SELECT origin,key_version,key_ciphertext FROM panel_connections WHERE owner_id=$1 AND id=$2`, actorID(ctx), id).Scan(&origin, &generation, &key)
-	return
 }
 
 func (s *Store) PanelLeaf(ctx context.Context, id string) (PanelTarget, EdgeMaterial, error) {
@@ -160,7 +157,7 @@ func (s *Store) PreviewPanel(ctx context.Context, p PanelPlan) (PanelPlan, error
 	}
 	err := s.pool.QueryRow(ctx, `INSERT INTO panel_plans(panel_id,origin,key_version,site_id,mode,certificate_id,version_id,scope)
  SELECT b.id,b.origin,b.key_version,$4,$5,NULLIF($6,'')::uuid,NULLIF($7,'')::uuid,$8
- FROM panel_connections b WHERE b.owner_id=$1 AND b.id=$2 AND b.key_version=$3
+ FROM panel_connections b WHERE b.owner_id=$1 AND b.id=$2 AND b.key_version=$3 AND b.failed_step=''
  AND NOT EXISTS(SELECT FROM panel_plans WHERE site_id=$4 AND state NOT IN ('preview','stopped')
  AND (panel_id=b.id OR (origin=b.origin AND mode<>'observe' AND $5<>'observe')))
  RETURNING id`, actorID(ctx), p.Panel, p.KeyVersion, p.SiteID, p.Mode, p.Certificate, p.Version, p.Scope).Scan(&p.ID)
@@ -176,10 +173,11 @@ func (s *Store) TransitionPanel(ctx context.Context, p PanelPlan, state, reason 
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		checked := state != "stopped" && state != "paused" && state != "review"
 		var generation int64
-		if err := tx.QueryRow(ctx, `SELECT key_version FROM panel_connections WHERE owner_id=$1 AND id=$2 FOR UPDATE`, actorID(ctx), p.Panel).Scan(&generation); err != nil {
+		var failed string
+		if err := tx.QueryRow(ctx, `SELECT key_version,failed_step FROM panel_connections WHERE owner_id=$1 AND id=$2 FOR UPDATE`, actorID(ctx), p.Panel).Scan(&generation, &failed); err != nil {
 			return err
 		}
-		if checked && generation != p.KeyVersion {
+		if checked && (generation != p.KeyVersion || failed != "") {
 			return ErrRecheck
 		}
 		if checked && p.Mode != "observe" {

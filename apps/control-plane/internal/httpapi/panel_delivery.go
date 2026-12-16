@@ -32,6 +32,8 @@ func (s *Server) SetPanelWriteIDs(ids string) {
 	}
 }
 
+var errPanelRead = errors.New("panel inventory incomplete")
+var errPanelChanged = errors.New("panel scope changed")
 var errPanelPreflight = errors.New("panel preflight failed")
 
 func (s *Server) panelDeliveryAction(w http.ResponseWriter, r *http.Request, p store.PanelPlan, action string) {
@@ -42,6 +44,11 @@ func (s *Server) panelDeliveryAction(w http.ResponseWriter, r *http.Request, p s
 	ctx, cancel := context.WithTimeout(r.Context(), 115*time.Second)
 	defer cancel()
 	err := s.deliverPanel(ctx, actor(r).ID, p, action)
+	if errors.Is(err, errPanelChanged) || errors.Is(err, errPanelRead) {
+		// Consume the reviewed revision even for the first manual deployment.
+		// A concurrent stop, pause or delivery always takes priority.
+		err = s.store.TransitionPanel(ctx, p, "review", panelReviewReason(err))
+	}
 	if errors.Is(err, errPanelPreflight) {
 		writeError(w, 422, "panel_preflight", "Check the key pair, trusted chain, original certificate and direct HTTPS origin. Nothing was sent.")
 		return
@@ -55,6 +62,13 @@ func (s *Server) panelDeliveryAction(w http.ResponseWriter, r *http.Request, p s
 		}
 	}
 	writeError(w, 409, "panel_delivery_conflict", "The plan, binding or HTTPS settings changed or an operation is pending. Refresh and check the receipt before continuing.")
+}
+
+func panelReviewReason(err error) string {
+	if errors.Is(err, errPanelRead) {
+		return "read"
+	}
+	return "changed"
 }
 
 func (s *Server) panelKeyPair(ctx context.Context, p store.PanelPlan) ([]byte, []byte, error) {
@@ -120,32 +134,80 @@ func (s *Server) samplePanel(ctx context.Context, p *store.PanelPlan, fp string)
 	}
 	hosts := panelHosts(p.Scope.Site)
 	samples := make([]store.PanelSample, len(hosts))
-	ok := len(hosts) > 0
-	// Origin is authoritative. A public proxy may serve a different leaf.
-	for i, host := range hosts {
-		samples[i] = store.PanelSample{Host: host, Origin: sample(ctx, u.Hostname(), host, fp)}
-		ok = ok && samples[i].Origin.Status == "verified"
+	// During a graceful reload, old and new workers may accept TLS
+	// connections simultaneously. Require two complete, separated passes.
+	// Only the known old leaf can be retried. Never repeat the panel write.
+	previous := ""
+	if p.Delivery.Result == "applied" {
+		previous = p.Delivery.Before.Source.Fingerprint
+	}
+	if p.Delivery.Result == "restored" {
+		previous = p.Scope.Target.Fingerprint
+	}
+	stable := 0
+probeLoop:
+	for attempt := 0; attempt < 5; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				break probeLoop
+			case <-time.After(200 * time.Millisecond):
+			}
+		}
+		ok, retry := len(hosts) > 0, previous != ""
+		for i, host := range hosts {
+			origin := sample(ctx, u.Hostname(), host, fp)
+			samples[i] = store.PanelSample{Host: host, Origin: origin}
+			if origin.Status != "verified" {
+				ok = false
+				retry = retry && panelReloading(origin, fp, previous)
+			}
+		}
+		if ok {
+			stable++
+		} else {
+			stable = 0
+		}
+		if stable == 2 || !retry {
+			break
+		}
 	}
 	for i, host := range hosts {
 		samples[i].Public = sample(ctx, host, host, fp)
 	}
 	now := time.Now().UTC()
 	p.Delivery.Samples, p.Delivery.Checked = samples, &now
-	return ok
+	return stable == 2 || (previous == "" && stable == 1)
 }
 
-func (s *Server) panelReadback(ctx context.Context, p store.PanelPlan, key []byte) (onepanel.Snapshot, store.PanelScope, error) {
+func panelReloading(layer store.Layer, desired, previous string) bool {
+	if (layer.Status != "partial" && layer.Status != "mismatch") || layer.Total == 0 || len(layer.Addresses) != layer.Total {
+		return false
+	}
+	for _, e := range layer.Addresses {
+		if !strings.EqualFold(e.Fingerprint, desired) && !strings.EqualFold(e.Fingerprint, previous) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) panelReadback(ctx context.Context, p store.PanelPlan, key []byte, nodes []string) (onepanel.Snapshot, store.PanelScope, error) {
 	read, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
-	snap, failed := s.readPanel(read, p.Origin, key)
+	snap, failed := s.readPanel(read, p.Origin, key, nodes)
 	scope := store.ScopeForSite(snap, p.SiteID)
-	if failed != "" || panelSourceIssue(scope.Source) != "" || len(panelHosts(scope.Site)) == 0 {
+	if failed != "" {
+		return snap, scope, errPanelRead
+	}
+	if panelSourceIssue(scope.Source) != "" || len(panelHosts(scope.Site)) == 0 {
 		return snap, scope, store.ErrRecheck
 	}
-	cfg, err := onepanel.ReadHTTPS(read, s.panelClientTransport(), p.Origin, key, p.SiteID, *scope.Source)
+	cfg, version, err := onepanel.ReadHTTPS(read, s.panelClientTransport(), p.Origin, key, p.SiteID, *scope.Source)
 	if err != nil || !reflect.DeepEqual(&cfg, p.Scope.HTTPS) {
 		return snap, scope, store.ErrRecheck
 	}
+	scope.PanelVersion = version
 	scope.HTTPS = &cfg
 	scope.Target = p.Scope.Target
 	return snap, scope, nil
@@ -195,7 +257,7 @@ func (s *Server) deliverPanel(ctx context.Context, owner string, p store.PanelPl
 			return store.ErrRecheck
 		}
 	case "readback":
-		if p.State != "review" || p.Delivery == nil || p.Delivery.Result != "unknown" {
+		if p.State != "review" || p.Delivery == nil || (p.Delivery.Result != "unknown" && p.Reason != "restore_failed") {
 			return store.ErrRecheck
 		}
 	default:
@@ -204,60 +266,62 @@ func (s *Server) deliverPanel(ctx context.Context, owner string, p store.PanelPl
 	if action != "readback" && !s.panelWriteIDs[p.Panel] {
 		return store.ErrRecheck
 	}
-	origin, generation, cipher, err := s.store.PlanConnection(ctx, p.Panel)
-	if err != nil || generation != p.KeyVersion || origin != p.Origin {
+	access, err := s.store.PanelAccess(ctx, p.Panel, 0)
+	origin, generation := access.Origin, access.Generation
+	if err != nil {
 		return store.ErrRecheck
 	}
-	key, err := s.box.Open("panel", owner+":"+p.Panel+":"+origin, cipher)
+	if generation != p.KeyVersion || origin != p.Origin {
+		if action == "readback" {
+			return store.ErrRecheck
+		}
+		return errPanelChanged
+	}
+	key, err := s.box.Open("panel", owner+":"+p.Panel+":"+origin, access.Ciphertext)
 	if err != nil {
 		return store.ErrRecheck
 	}
 	defer clear(key)
 	if action == "readback" {
-		return s.finishPanel(ctx, p, key)
+		return s.finishPanel(ctx, p, key, access.Nodes)
 	}
 	old := p.Scope
 	if s.panelTarget(ctx, &p) != "" || (action != "renew" && !reflect.DeepEqual(old.Target, p.Scope.Target)) {
-		return store.ErrRecheck
+		return errPanelChanged
 	}
-	if action == "restore" {
-		// A failed reload may still serve the pre-switch leaf. Refuse to
-		// overwrite an unrelated third certificate at the origin.
-		probe, cancel := context.WithTimeout(ctx, 12*time.Second)
-		defer cancel()
-		baseline := p
+	// A changed binding may also change the live leaf. Always compare
+	// the panel snapshot before classifying a failed TLS probe as transient.
+	probe, cancel := context.WithTimeout(ctx, 12*time.Second)
+	baseline := p
+	baseline.Scope.Target = &store.PanelTarget{Fingerprint: old.Source.Fingerprint}
+	originOK := s.verifyPanelOrigin(probe, baseline) == ""
+	if !originOK && action == "restore" {
 		baseline.Scope.Target = &store.PanelTarget{Fingerprint: p.Delivery.Before.Source.Fingerprint}
-		if s.verifyPanelOrigin(probe, p) != "" && s.verifyPanelOrigin(probe, baseline) != "" {
-			return errPanelPreflight
-		}
-	} else {
-		// Only send new material to a site whose existing certificate is
-		// independently visible at the approved panel host with every SNI.
-		baseline := p
-		baseline.Scope.Target = &store.PanelTarget{Fingerprint: old.Source.Fingerprint}
-		probe, cancel := context.WithTimeout(ctx, 12*time.Second)
-		issue := s.verifyPanelOrigin(probe, baseline)
-		cancel()
-		if issue != "" {
-			return errPanelPreflight
-		}
+		originOK = s.verifyPanelOrigin(probe, baseline) == ""
 	}
+	cancel()
 	var chain, private []byte
 	var previous int64
 	if action == "restore" {
 		old = p.Delivery.Before
 		old.Target = p.Scope.Target
 		previous = old.Source.ID
-	} else if action != "enableFollow" {
+	} else if action != "enableFollow" && originOK {
 		chain, private, err = s.panelKeyPair(ctx, p)
 		if err != nil {
 			return err
 		}
 		defer clear(private)
 	}
-	snap, scope, err := s.panelReadback(ctx, p, key)
+	snap, scope, err := s.panelReadback(ctx, p, key, access.Nodes)
+	if errors.Is(err, errPanelRead) {
+		return err
+	}
 	if err != nil || !reflect.DeepEqual(p.Scope, scope) {
-		return store.ErrRecheck
+		return errPanelChanged
+	}
+	if !originOK {
+		return errPanelPreflight
 	}
 	if action == "enableFollow" {
 		return s.store.EnablePanelFollow(ctx, p)
@@ -278,13 +342,13 @@ func (s *Server) deliverPanel(ctx context.Context, owner string, p store.PanelPl
 	p.Delivery.Accepted = onepanel.Bind(ctx, s.panelClientTransport(), p.Origin, key, p.SiteID, *p.Scope.HTTPS, previous, chain, private) == nil
 	read, cancel := context.WithTimeout(context.WithoutCancel(ctx), 55*time.Second)
 	defer cancel()
-	return s.finishPanel(read, p, key)
+	return s.finishPanel(read, p, key, access.Nodes)
 }
 
-func (s *Server) finishPanel(ctx context.Context, p store.PanelPlan, key []byte) error {
+func (s *Server) finishPanel(ctx context.Context, p store.PanelPlan, key []byte, nodes []string) error {
 	resume := p.Reason != "unconfirmed"
 	d := p.Delivery
-	snap, current, err := s.panelReadback(ctx, p, key)
+	snap, current, err := s.panelReadback(ctx, p, key, nodes)
 	p.State, p.Reason, p.Following = "review", "unconfirmed", false
 	d.Result = "unknown"
 	d.ObservedID = 0
@@ -357,7 +421,7 @@ func (s *Server) followPanels(ctx context.Context) error {
 		cancel()
 		if err != nil && ctx.Err() == nil {
 			// CAS prevents a slow preflight from undoing a stop or another worker.
-			if e := s.store.TransitionPanel(scoped, p, "review", "changed"); e != nil && !errors.Is(e, store.ErrRecheck) {
+			if e := s.store.TransitionPanel(scoped, p, "review", panelReviewReason(err)); e != nil && !errors.Is(e, store.ErrRecheck) {
 				return e
 			}
 		}

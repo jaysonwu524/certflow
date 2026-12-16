@@ -70,3 +70,14 @@ func TestNoRedirectOrRetry(t *testing.T) {
 		t.Fatalf("calls=%d step=%s", calls, step)
 	}
 }
+
+func TestNodeNames(t *testing.T) {
+	for _, nodes := range [][]string{{""}, {"local"}, {"east", "east"}, {" east"}, {"a@b"}, {"x,y"}, {"x\ny"}, {strings.Repeat("x", 129)}, {"1", "2", "3", "4", "5", "6", "7", "8", "9"}} {
+		if ValidNodes(nodes) {
+			t.Fatal("invalid node scope accepted", nodes)
+		}
+	}
+	if !ValidNodes([]string{"杭州 2", "a+b"}) || !ValidNodes(nil) {
+		t.Fatal("valid node scope rejected")
+	}
+}

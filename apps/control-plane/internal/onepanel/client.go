@@ -14,13 +14,25 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 type Snapshot struct {
+	Inventory
+	Nodes []Node `json:"nodes,omitempty"`
+}
+
+type Node struct {
+	Name string `json:"name"`
+	Inventory
+}
+
+type Inventory struct {
 	Sites        []Site        `json:"sites"`
 	Certificates []Certificate `json:"certificates"`
 }
@@ -46,6 +58,7 @@ type Domain struct {
 // Only these fields are decoded. The upstream SSL response can also include
 // private keys, ACME and DNS configuration, paths and scripts.
 type Certificate struct {
+	Replicas    []string   `json:"replicas,omitempty"`
 	ID          int64      `json:"id"`
 	Primary     string     `json:"primaryDomain"`
 	Domains     string     `json:"domains"`
@@ -72,6 +85,7 @@ type remoteCertificate struct {
 
 func (r remoteCertificate) metadata() Certificate {
 	c := r.Certificate
+	c.Replicas = nil
 	c.Fingerprint = ""
 	c.LeafExpiry = nil
 	if block, _ := pem.Decode([]byte(r.PEM)); block != nil && block.Type == "CERTIFICATE" {
@@ -90,6 +104,7 @@ type Binding struct {
 }
 
 type client struct {
+	node      string
 	origin    string
 	key       []byte
 	http      *http.Client
@@ -103,7 +118,7 @@ func (c *client) request(ctx context.Context, path, body string, out any) error 
 	if body == "" {
 		method = http.MethodGet
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.origin+"/api/v2/websites/"+path, strings.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, method, c.origin+"/api/v2/"+path, strings.NewReader(body))
 	if err != nil {
 		return errResponse
 	}
@@ -112,7 +127,8 @@ func (c *client) request(ctx context.Context, path, body string, out any) error 
 	mac.Write([]byte("1panel:" + ts))
 	req.Header.Set("1Panel-Timestamp", ts)
 	req.Header.Set("1Panel-Token", hex.EncodeToString(mac.Sum(nil)))
-	req.Header.Set("CurrentNode", "local")
+	req.Header.Set("1Panel-Signature-Version", "hmac-sha256")
+	req.Header.Set("CurrentNode", url.QueryEscape(c.node))
 	req.Header.Set("Content-Type", "application/json")
 	res, err := c.http.Do(req)
 	if err != nil {
@@ -179,17 +195,73 @@ func pages[T any](ctx context.Context, c *client, path, order string, identity f
 
 // Discover returns a complete snapshot or the failed step, never a partial
 // set that could make a previously shared certificate appear unbound.
-func Discover(ctx context.Context, transport http.RoundTripper, origin string, key []byte) (Snapshot, string) {
+func Discover(ctx context.Context, transport http.RoundTripper, origin string, key []byte, nodes ...string) (Snapshot, string) {
 	httpClient := &http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	defer httpClient.CloseIdleConnections()
-	c := &client{origin: origin, key: key, http: httpClient, remaining: 32 << 20}
-	sites, err := pages(ctx, c, "search", "primary_domain", func(s Site) (int64, string) { return s.ID, s.Primary })
-	if err != nil {
-		return Snapshot{}, "sites"
+	c := &client{origin: origin, key: key, http: httpClient, remaining: 32 << 20, node: "local"}
+	if !ValidNodes(nodes) {
+		return Snapshot{}, "nodes"
 	}
-	remote, err := pages(ctx, c, "ssl/search", "created_at", func(c remoteCertificate) (int64, string) { return c.ID, c.Primary })
+	// The time and response budgets cover all nodes together. Website IDs
+	// and certificate IDs are local to a node and must never be merged.
+	var snap Snapshot
+	for _, name := range nodes {
+		c.node = name
+		inventory, step := c.inventory(ctx)
+		if step != "" {
+			return Snapshot{}, step + "@" + name
+		}
+		snap.Nodes = append(snap.Nodes, Node{Name: name, Inventory: inventory})
+	}
+	// Read the writable local node last, closest to the HTTPS recheck.
+	c.node = "local"
+	inventory, step := c.inventory(ctx)
+	if step != "" {
+		return Snapshot{}, step
+	}
+	snap.Inventory = inventory
+	// A remote copy can outlive the local push switch. Only an explicit
+	// masterSslId is a cross-node reference. Numeric IDs alone are unrelated.
+	local := make(map[int64]*Certificate, len(snap.Certificates))
+	for i := range snap.Certificates {
+		cert := &snap.Certificates[i]
+		local[cert.ID] = cert
+	}
+	for _, node := range snap.Nodes {
+		for _, replica := range node.Certificates {
+			if replica.Master == nil {
+				return Snapshot{}, "bindings@" + node.Name
+			}
+			if source := local[*replica.Master]; source != nil && !slices.Contains(source.Replicas, node.Name) {
+				source.Replicas = append(source.Replicas, node.Name)
+			}
+		}
+	}
+	return snap, ""
+}
+
+func ValidNodes(nodes []string) bool {
+	if len(nodes) > 8 {
+		return false
+	}
+	seen := map[string]bool{"local": true}
+	for _, name := range nodes {
+		if len(name) > 128 || name == "" || name != strings.TrimSpace(name) || strings.ContainsAny(name, ",@") || strings.IndexFunc(name, unicode.IsControl) >= 0 || seen[name] {
+			return false
+		}
+		seen[name] = true
+	}
+	return true
+}
+
+func (c *client) inventory(ctx context.Context) (Inventory, string) {
+	sites, err := pages(ctx, c, "websites/search", "primary_domain", func(s Site) (int64, string) { return s.ID, s.Primary })
 	if err != nil {
-		return Snapshot{}, "certificates"
+		return Inventory{}, "sites"
+	}
+	remote, err := pages(ctx, c, "websites/ssl/search", "created_at", func(c remoteCertificate) (int64, string) { return c.ID, c.Primary })
+	if err != nil {
+		return Inventory{}, "certificates"
 	}
 	certs := make([]Certificate, len(remote))
 	for i, r := range remote {
@@ -200,15 +272,15 @@ func Discover(ctx context.Context, transport http.RoundTripper, origin string, k
 		site := &sites[i]
 		byID[site.ID] = site.Primary
 		if site.Protocol == "" || len(site.Protocol) > 16 || len(site.Status) > 64 {
-			return Snapshot{}, "sites"
+			return Inventory{}, "sites"
 		}
 		var names []Domain
-		if c.request(ctx, "domains/"+strconv.FormatInt(site.ID, 10), "", &names) != nil || names == nil || len(names) > 1024 {
-			return Snapshot{}, "domains"
+		if c.request(ctx, "websites/domains/"+strconv.FormatInt(site.ID, 10), "", &names) != nil || names == nil || len(names) > 1024 {
+			return Inventory{}, "domains"
 		}
 		for _, d := range names {
 			if d.SiteID != site.ID || d.Name == "" || len(d.Name) > 253 || d.Port < 1 || d.Port > 65535 {
-				return Snapshot{}, "domains"
+				return Inventory{}, "domains"
 			}
 		}
 		slices.SortFunc(names, func(a, b Domain) int {
@@ -224,17 +296,17 @@ func Discover(ctx context.Context, transport http.RoundTripper, origin string, k
 	for i := range certs {
 		cert := &certs[i]
 		if len(cert.Nodes) > 4096 || len(cert.Domains) > 16384 || len(cert.Provider) > 64 || len(cert.Status) > 64 || cert.Websites == nil {
-			return Snapshot{}, "certificates"
+			return Inventory{}, "certificates"
 		}
 		if cert.Expiry != nil && cert.Expiry.IsZero() {
 			cert.Expiry = nil
 		}
 		for _, ref := range cert.Websites {
 			if bound[ref.ID] || ref.Primary == "" || byID[ref.ID] != ref.Primary {
-				return Snapshot{}, "bindings"
+				return Inventory{}, "bindings"
 			}
 			bound[ref.ID] = true
 		}
 	}
-	return Snapshot{Sites: sites, Certificates: certs}, ""
+	return Inventory{Sites: sites, Certificates: certs}, ""
 }

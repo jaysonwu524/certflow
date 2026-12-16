@@ -42,6 +42,7 @@ type Plan = {
   mode: Mode;
   version: string;
   scope: {
+    panelVersion?: string;
     https?: { httpConfig: string; SSLProtocol: string[]; hsts: boolean; hstsIncludeSubDomains: boolean };
     site: Site;
     shared: Site[] | null;
@@ -109,7 +110,7 @@ export default function PanelWorkspace() {
   const stopped = plans.filter((p) => p.state === "stopped");
   const active = plans.filter((p) => p.state !== "stopped");
   const existing = active.find((p) => p.panel === panel?.id && p.siteId === site?.id);
-  const ready = !busy && !failed && site && !existing && (mode === "observe" || cert);
+  const ready = !busy && !failed && !panel?.failedStep && site && !existing && (mode === "observe" || cert);
   const modes = labels(zh);
   function open(next?: Dialog) {
     if (busy) return;
@@ -490,13 +491,7 @@ function PlanRow({ plan: p, busy, open }: { plan: Plan; busy: boolean; open: (ac
               : "Renewal responsibility recorded. Automatic delivery is off."}
           </small>
         )}
-        {!stopped && !p.writable && p.mode !== "observe" && (
-          <small>
-            {zh
-              ? "此计划只读。请核对连接写入权限与 HTTPS 配置后重新预览。"
-              : "Read-only plan. Check write access and HTTPS settings before a new preview."}
-          </small>
-        )}
+        {!stopped && !p.writable && p.mode !== "observe" && <small>{readOnlyReason(p, zh)}</small>}
         {p.delivery && <Receipt plan={p} />}
         <Expandable title={zh ? "计划快照" : "Plan snapshot"}>
           <Scope plan={p} />
@@ -514,7 +509,7 @@ function PlanRow({ plan: p, busy, open }: { plan: Plan; busy: boolean; open: (ac
               {zh ? "开启续期跟随" : "Enable automatic delivery"}
             </Button>
           )}
-          {p.delivery?.result === "unknown" && review && (
+          {(p.delivery?.result === "unknown" || p.reason === "restore_failed") && review && (
             <Button size="sm" isDisabled={busy} onPress={() => open("readback")}>
               {zh ? "只读回查" : "Read back"}
             </Button>
@@ -585,6 +580,26 @@ function Receipt({ plan }: { plan: Plan }) {
   );
 }
 
+function readOnlyReason(p: Plan, zh: boolean) {
+  const version = p.scope.panelVersion;
+  if (version === "unknown")
+    return zh
+      ? "仅可读取。未能核实面板版本，请检查基础设置读取权限。"
+      : "Read only. Cannot verify the panel version. Check access to base settings.";
+  if (version && !p.scope.https) {
+    return version === "2.6.1"
+      ? zh
+        ? "仅可读取。请检查网站 HTTPS 读取权限、443 端口、跳转、TLS 和 HTTP/3 设置。"
+        : "Read only. Check HTTPS read access, port 443, redirects, TLS and HTTP/3 settings."
+      : zh
+        ? "仅可读取。当前只支持向 1Panel v2.6.1 部署。"
+        : "Read only. Delivery is supported on 1Panel v2.6.1 only.";
+  }
+  return zh
+    ? "仅可读取。请确认控制面已授权此连接写入，再重新预览。"
+    : "Read only. Check write authorization for this connection and preview again.";
+}
+
 function Scope({ plan: p }: { plan: Plan }) {
   const { locale } = useLocale();
   const zh = locale === "zh-CN";
@@ -606,6 +621,9 @@ function Scope({ plan: p }: { plan: Plan }) {
           {p.origin} · {zh ? "本机节点" : "Local node"} · {labels(zh)[p.mode]}
         </div>
         <div>{hosts(site)}</div>
+        {p.scope.panelVersion && p.scope.panelVersion !== "unknown" && (
+          <small>1Panel v{p.scope.panelVersion}</small>
+        )}
         {p.scope.https && (
           <small>
             {p.scope.https.httpConfig} · {p.scope.https.SSLProtocol.join(" / ")} · HSTS{" "}
@@ -614,13 +632,7 @@ function Scope({ plan: p }: { plan: Plan }) {
         )}
         {p.state === "preview" && p.mode !== "observe" && (
           <small>
-            {p.writable
-              ? zh
-                ? "可单独确认部署"
-                : "Deployment available separately"
-              : zh
-                ? "仅支持只读计划"
-                : "Read-only plan"}
+            {p.writable ? (zh ? "可单独确认部署" : "Deployment available separately") : readOnlyReason(p, zh)}
           </small>
         )}
         {!!related.length && (
@@ -643,6 +655,11 @@ function Scope({ plan: p }: { plan: Plan }) {
               {zh ? "面板自动续签" : "Panel auto-renewal"} · {toggle(c.autoRenew)}
             </div>
 
+            {!!c.replicas?.length && (
+              <div>
+                {zh ? "仍引用此证书的节点" : "Nodes referencing this certificate"} · {c.replicas.join(" · ")}
+              </div>
+            )}
             <div>
               {zh ? "节点同步" : "Node sync"} · {toggle(c.pushNode)} {c.nodes}{" "}
               {!!c.masterSslId && " #" + c.masterSslId} · {zh ? "目录分发" : "Directory push"} ·{" "}

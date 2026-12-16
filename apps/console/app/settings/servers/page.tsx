@@ -55,9 +55,19 @@ export default function Servers() {
     setPending(action);
     setError("");
     try {
+      const fields = form ? Object.fromEntries(form) : {};
+      const nodes = String(fields.nodes ?? "")
+        .split(/[,，]/)
+        .map((name) => name.trim())
+        .filter(Boolean);
       const result = await apiRequest<{ id: string } | undefined>(target ? api + "/" + target.id : api, {
         method: "POST",
-        body: { action, revision: target?.revision, ...(form ? Object.fromEntries(form) : {}) },
+        body: {
+          action,
+          revision: target?.revision,
+          ...fields,
+          nodes: action === "create" ? nodes : undefined,
+        },
       });
       setDialog(undefined);
       setSelected(result?.id ?? "");
@@ -98,6 +108,7 @@ export default function Servers() {
         : zh
           ? "移除连接"
           : "Remove connection";
+  const [step, failedNode] = (panel?.failedStep ?? "").split("@");
   const steps: Record<string, string> = zh
     ? { sites: "网站列表", certificates: "证书列表", domains: "网站域名", bindings: "证书关联" }
     : { sites: "websites", certificates: "certificates", domains: "domains", bindings: "certificate links" };
@@ -165,9 +176,7 @@ export default function Servers() {
                   <Server className="shrink-0" size={18} />
                   {panel.name}
                 </h2>
-                <small>
-                  1Panel v2 · {zh ? "本机节点" : "Local node"} · {panel.origin}
-                </small>
+                <small>1Panel v2 · {panel.origin}</small>
               </div>
               <Chip size="sm" color={panel.failedStep ? "warning" : "success"}>
                 {panel.failedStep ? (zh ? "刷新失败" : "Refresh failed") : zh ? "已读取" : "Snapshot saved"}
@@ -179,7 +188,8 @@ export default function Servers() {
                   {zh
                     ? "上次读取失败，以下保留上次完整数据。"
                     : "Refresh failed. Showing the last complete snapshot."}{" "}
-                  {steps[panel.failedStep]} · {formatDateTime(panel.attempted, locale)}
+                  {failedNode || (zh ? "本机节点" : "Local node")} · {steps[step]} ·{" "}
+                  {formatDateTime(panel.attempted, locale)}
                 </Alert.Content>
               </Alert>
             )}
@@ -287,6 +297,19 @@ export default function Servers() {
                     ? "仅支持公网 HTTPS 地址和受信任的证书。可填写端口，省略登录路径。"
                     : "Use a public HTTPS origin with a trusted certificate. Include the port and omit the login path."}
                 </small>
+                <TextField isDisabled={busy} className="field" name="nodes" maxLength={1024}>
+                  <Label>{zh ? "额外只读节点（选填）" : "Additional read-only nodes (optional)"}</Label>
+                  <Input
+                    placeholder={zh ? "例如，杭州一号, 上海二号" : "e.g. east-1, east-2"}
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                </TextField>
+                <small>
+                  {zh
+                    ? "本机节点已包含。如使用多节点面板，可按面板名称填写最多 8 个节点，用逗号分隔。所有节点均读取成功后才会更新清单。"
+                    : "Local is included. Enter up to 8 panel node names separated by commas. All nodes must respond before the inventory updates."}
+                </small>
               </>
             ) : (
               <p className="[overflow-wrap:anywhere]">
@@ -337,7 +360,10 @@ function Inventory({ panel }: { panel: Panel }) {
   const term = query.trim().toLowerCase();
   const matches = (names: string[]) => names.some((name) => name.toLowerCase().includes(term));
   const bySite = new Map<number, Certificate>();
-  const { sites, certificates } = panel.snapshot;
+  const [node, setNode] = useState("local");
+  const remote = panel.snapshot.nodes ?? [];
+  const selected = remote.find((item) => item.name === node);
+  const { sites, certificates } = selected ?? panel.snapshot;
   for (const cert of certificates) {
     for (const site of cert.websites) bySite.set(site.id, cert);
   }
@@ -369,6 +395,11 @@ function Inventory({ panel }: { panel: Panel }) {
             </Chip>
           )}
         </small>
+        {!!cert.replicas?.length && (
+          <small>
+            {zh ? "仍引用此证书的节点" : "Nodes referencing this certificate"} · {cert.replicas.join(" · ")}
+          </small>
+        )}
         <small>
           {zh ? "面板自动续签" : "Panel auto-renewal"} ·{" "}
           {cert.autoRenew == null
@@ -402,6 +433,37 @@ function Inventory({ panel }: { panel: Panel }) {
   }
   return (
     <Card className="flow-panel flow-stack">
+      {remote.length > 0 && (
+        <SelectField
+          label={zh ? "清单节点" : "Inventory node"}
+          value={selected?.name ?? "local"}
+          onChange={(v) => {
+            setNode(v);
+            setQuery("");
+            setLimit(15);
+          }}
+        >
+          <ListBox.Item id="local" textValue={zh ? "本机节点" : "Local node"}>
+            {zh ? "本机节点" : "Local node"}
+            <ListBox.ItemIndicator />
+          </ListBox.Item>
+          {remote.map(({ name }) => (
+            <ListBox.Item key={name} id={name} textValue={name}>
+              {name}
+              <ListBox.ItemIndicator />
+            </ListBox.Item>
+          ))}
+        </SelectField>
+      )}
+      <small>
+        {selected
+          ? zh
+            ? "远程节点仅供查看。接管与部署只支持本机节点。"
+            : "Remote nodes are read-only. Plans and delivery are local only."
+          : zh
+            ? "本机节点"
+            : "Local node"}
+      </small>
       <SearchField
         fullWidth
         aria-label={zh ? "搜索域名" : "Search domains"}
@@ -468,9 +530,11 @@ function Inventory({ panel }: { panel: Panel }) {
                     <small>{zh ? "未确认关联证书" : "No confirmed certificate mapping"}</small>
                   )}
                 </div>
-                <Link href={"/workspace/panels?panel=" + panel.id + "&site=" + site.id}>
-                  {zh ? "查看接管计划" : "Review website plan"}
-                </Link>
+                {!selected && (
+                  <Link href={"/workspace/panels?panel=" + panel.id + "&site=" + site.id}>
+                    {zh ? "查看接管计划" : "Review website plan"}
+                  </Link>
+                )}
               </article>
             );
           })}

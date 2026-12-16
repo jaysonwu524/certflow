@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -22,13 +23,19 @@ import (
 )
 
 type panelMock struct {
-	step  string
-	reads int
+	remoteStep string
+	step       string
+	reads      int
 }
 
 func (m *panelMock) RoundTrip(r *http.Request) (*http.Response, error) {
 	m.reads++
-	if r.URL.Scheme != "https" || r.URL.Host != "panel.example.org:9443" || r.Header.Get("CurrentNode") != "local" {
+	remote := r.Header.Get("CurrentNode") == url.QueryEscape("杭州 2")
+	step := m.step
+	if remote {
+		step = m.remoteStep
+	}
+	if r.URL.Scheme != "https" || r.URL.Host != "panel.example.org:9443" || (!remote && r.Header.Get("CurrentNode") != "local") || r.Header.Get("1Panel-Signature-Version") != "hmac-sha256" {
 		panic("unexpected panel")
 	}
 	signed := func(key string) bool {
@@ -42,21 +49,31 @@ func (m *panelMock) RoundTrip(r *http.Request) (*http.Response, error) {
 		data = `{"total":2,"items":[{"id":11,"primaryDomain":"app.example.org","protocol":"HTTPS","status":"Running"},{"id":12,"primaryDomain":"docs.example.org","protocol":"HTTPS","status":"Running"}]}`
 	case "POST /api/v2/websites/ssl/search":
 		data = `{"total":1,"items":[{"id":31,"primaryDomain":"*.example.org","domains":"example.org","autoRenew":true,"provider":"dnsAccount","expireDate":"2027-03-16T00:00:00Z","privateKey":"sample-secret","dnsAccount":{"authorization":"sample-secret"},"websites":[{"id":11,"primaryDomain":"app.example.org"},{"id":12,"primaryDomain":"docs.example.org"}]}]}`
-		if m.step == "certificates" {
+		if step == "certificates" {
 			data = strings.Replace(data, `"total":1`, `"total":2`, 1)
 		}
-		if m.step == "bindings" {
+		if step == "bindings" {
 			data = strings.Replace(data, "app.example.org", "other.example.org", 1)
 		}
 	case "GET /api/v2/websites/domains/11":
 		data = `[{"websiteId":11,"domain":"app.example.org","port":443,"ssl":true},{"websiteId":11,"domain":"www.example.org","port":443,"ssl":true}]`
 	case "GET /api/v2/websites/domains/12":
 		data = `[{"websiteId":12,"domain":"docs.example.org","port":443,"ssl":true}]`
-		if m.step == "domains" {
+		if step == "domains" {
 			data = "null"
 		}
 	default:
 		panic("unexpected panel operation")
+	}
+	if remote {
+		if step != "missingMaster" {
+			master := 0
+			if step == "replica" {
+				master = 31
+			}
+			data = strings.Replace(data, `"autoRenew":true`, fmt.Sprintf(`"autoRenew":true,"masterSslId":%d`, master), 1)
+		}
+		data = strings.ReplaceAll(data, "example.org", "remote.test")
 	}
 	body := `{"code":200,"data":` + data + "}"
 	if !signed("local-key") && !signed("new-key") {

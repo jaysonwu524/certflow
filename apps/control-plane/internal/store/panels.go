@@ -28,10 +28,20 @@ func (s *Store) Panels(ctx context.Context) ([]Panel, error) {
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Panel])
 }
 
-func (s *Store) PanelAccess(ctx context.Context, id string, revision int64) (origin string, ciphertext []byte, err error) {
-	err = s.pool.QueryRow(ctx, `SELECT origin,key_ciphertext FROM panel_connections
- WHERE owner_id=$1 AND id=$2 AND revision=$3`, actorID(ctx), id, revision).Scan(&origin, &ciphertext)
-	return
+type PanelAccess struct {
+	Origin     string
+	Generation int64
+	Ciphertext []byte
+	Nodes      []string
+}
+
+// A zero revision is used by plans, which pin the connection key version.
+func (s *Store) PanelAccess(ctx context.Context, id string, revision int64) (PanelAccess, error) {
+	var access PanelAccess
+	err := s.pool.QueryRow(ctx, `SELECT origin,key_version,key_ciphertext,
+ ARRAY(SELECT item->>'name' FROM jsonb_array_elements(snapshot->'nodes') AS item)
+ FROM panel_connections WHERE owner_id=$1 AND id=$2 AND ($3::bigint=0 OR revision=$3)`, actorID(ctx), id, revision).Scan(&access.Origin, &access.Generation, &access.Ciphertext, &access.Nodes)
+	return access, err
 }
 
 // A late refresh must not replace a newer snapshot or revive a deleted connection.

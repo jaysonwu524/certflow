@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -36,12 +38,31 @@ func (s HTTPSSettings) valid() bool {
 }
 
 func websiteClient(transport http.RoundTripper, origin string, key []byte) *client {
-	return &client{origin: origin, key: key, remaining: 4 << 20, http: &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	return &client{node: "local", origin: origin, key: key, remaining: 4 << 20, http: &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
-func ReadHTTPS(ctx context.Context, transport http.RoundTripper, origin string, key []byte, site int64, source Certificate) (HTTPSSettings, error) {
+// Only retain the version. The base settings response also contains
+// unrelated panel settings, including the login path.
+var versionFormat = regexp.MustCompile(`^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(-[a-zA-Z0-9.-]{1,24})?$`)
+
+const SupportedVersion = "2.6.1"
+
+func ReadHTTPS(ctx context.Context, transport http.RoundTripper, origin string, key []byte, site int64, source Certificate) (HTTPSSettings, string, error) {
 	c := websiteClient(transport, origin, key)
 	defer c.http.CloseIdleConnections()
+	var base struct {
+		Version string `json:"systemVersion"`
+	}
+	if c.request(ctx, "core/settings/search/base", "{}", &base) != nil {
+		return HTTPSSettings{}, "unknown", errResponse
+	}
+	version := strings.TrimPrefix(base.Version, "v")
+	if !versionFormat.MatchString(version) {
+		return HTTPSSettings{}, "unknown", errResponse
+	}
+	if version != SupportedVersion {
+		return HTTPSSettings{}, version, errResponse
+	}
 	var cfg struct {
 		HTTPSSettings
 		Enabled  bool              `json:"enable"`
@@ -50,14 +71,14 @@ func ReadHTTPS(ctx context.Context, transport http.RoundTripper, origin string, 
 		SitePort *int              `json:"siteRedirectPort"`
 		Managed  bool              `json:"redirectPortManaged"`
 	}
-	if c.request(ctx, strconv.FormatInt(site, 10)+"/https", "", &cfg) != nil || !cfg.Enabled || cfg.Ports != "443" || cfg.SSL.ID != source.ID || cfg.SSL.metadata().Fingerprint != source.Fingerprint {
-		return HTTPSSettings{}, errResponse
+	if c.request(ctx, "websites/"+strconv.FormatInt(site, 10)+"/https", "", &cfg) != nil || !cfg.Enabled || cfg.Ports != "443" || cfg.SSL.ID != source.ID || cfg.SSL.metadata().Fingerprint != source.Fingerprint {
+		return HTTPSSettings{}, version, errResponse
 	}
 	cfg.Redirect = cfg.SitePort
 	if !cfg.valid() || (cfg.HTTP == "HTTPToHTTPS" && (!cfg.Managed || cfg.Redirect == nil)) {
-		return HTTPSSettings{}, errResponse
+		return HTTPSSettings{}, version, errResponse
 	}
-	return cfg.HTTPSSettings, nil
+	return cfg.HTTPSSettings, version, nil
 }
 
 // Bind uses a single site-scoped operation. A manual import creates a new
@@ -92,5 +113,5 @@ func Bind(ctx context.Context, transport http.RoundTripper, origin string, key [
 	defer clear(data)
 	c := websiteClient(transport, origin, key)
 	defer c.http.CloseIdleConnections()
-	return c.request(ctx, strconv.FormatInt(site, 10)+"/https", string(data), nil)
+	return c.request(ctx, "websites/"+strconv.FormatInt(site, 10)+"/https", string(data), nil)
 }

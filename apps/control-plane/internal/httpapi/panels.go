@@ -69,6 +69,7 @@ func (s *Server) listPanels(w http.ResponseWriter, r *http.Request) {
 func (s *Server) panelAction(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Action, Name, Origin, APIKey string
+		Nodes                        []string
 		Revision                     int64
 	}
 	if !decodeBody(w, r, &in) {
@@ -95,13 +96,17 @@ func (s *Server) panelAction(w http.ResponseWriter, r *http.Request) {
 	if in.Action == "create" {
 		p.Name = strings.TrimSpace(in.Name)
 		p.Origin = panelOrigin(in.Origin)
+		if !onepanel.ValidNodes(in.Nodes) {
+			writeError(w, 422, "panel_nodes", "Enter up to eight distinct remote node names. Omit local, commas and @.")
+			return
+		}
 		if p.ID != "" || p.Revision != 0 || p.Name == "" || len(p.Name) > 120 || p.Origin == "" {
 			invalid()
 			return
 		}
 		p.ID = id.New()
 	} else {
-		if !looksLikeUUID(p.ID) || p.Revision < 1 || in.Name != "" || in.Origin != "" {
+		if len(in.Nodes) > 0 || !looksLikeUUID(p.ID) || p.Revision < 1 || in.Name != "" || in.Origin != "" {
 			invalid()
 			return
 		}
@@ -115,13 +120,13 @@ func (s *Server) panelAction(w http.ResponseWriter, r *http.Request) {
 			invalid()
 			return
 		}
-		origin, ciphertext, err := s.store.PanelAccess(ctx, p.ID, p.Revision)
+		access, err := s.store.PanelAccess(ctx, p.ID, p.Revision)
 		if !saved(err == nil, err) {
 			return
 		}
-		p.Origin = origin
+		p.Origin, in.Nodes = access.Origin, access.Nodes
 		if in.Action == "refresh" {
-			key, err = s.box.Open("panel", actor(r).ID+":"+p.ID+":"+p.Origin, ciphertext)
+			key, err = s.box.Open("panel", actor(r).ID+":"+p.ID+":"+p.Origin, access.Ciphertext)
 			if err != nil {
 				saved(false, err)
 				return
@@ -133,7 +138,7 @@ func (s *Server) panelAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer clear(key)
-	p.Snapshot, p.FailedStep = s.readPanel(ctx, p.Origin, key)
+	p.Snapshot, p.FailedStep = s.readPanel(ctx, p.Origin, key, in.Nodes)
 	if p.FailedStep != "" {
 		if in.Action == "refresh" && !saved(s.store.SavePanel(r.Context(), p, nil)) {
 			return
@@ -155,8 +160,8 @@ func (s *Server) panelAction(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) readPanel(ctx context.Context, origin string, key []byte) (onepanel.Snapshot, string) {
-	return onepanel.Discover(ctx, s.panelClientTransport(), origin, key)
+func (s *Server) readPanel(ctx context.Context, origin string, key []byte, nodes []string) (onepanel.Snapshot, string) {
+	return onepanel.Discover(ctx, s.panelClientTransport(), origin, key, nodes...)
 }
 func (s *Server) panelClientTransport() http.RoundTripper {
 	transport := s.panelTransport
@@ -167,11 +172,16 @@ func (s *Server) panelClientTransport() http.RoundTripper {
 }
 
 func panelReadError(w http.ResponseWriter, step string) {
+	step, node, _ := strings.Cut(step, "@")
 	messages := map[string]string{
 		"sites":        "Could not read websites. Check public HTTPS, panel version, time, API access and IP allowlist.",
 		"certificates": "Certificate list incomplete. Check read permissions.",
 		"domains":      "Could not read website domains. Check permissions and retry.",
 		"bindings":     "Site and certificate links changed. Refresh and retry.",
 	}
-	writeError(w, 422, "panel_"+step, messages[step])
+	message := messages[step]
+	if node != "" {
+		message = "Node " + node + ". " + message
+	}
+	writeError(w, 422, "panel_"+step, message)
 }

@@ -28,7 +28,9 @@ import (
 )
 
 type deliveryMock struct {
+	version string
 	panelMock
+	bind                                                       func(string)
 	certs                                                      map[int]string
 	active                                                     int
 	writes                                                     int
@@ -36,8 +38,13 @@ type deliveryMock struct {
 }
 
 func (m *deliveryMock) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Header.Get("CurrentNode") != "local" {
+		return m.panelMock.RoundTrip(r)
+	}
 	var data string
 	switch r.Method + " " + r.URL.Path {
+	case "POST /api/v2/core/settings/search/base":
+		data = fmt.Sprintf(`{"systemVersion":%q,"securityEntrance":"sample-secret"}`, m.version)
 	case "POST /api/v2/websites/ssl/search":
 		if m.unreadable {
 			return nil, context.DeadlineExceeded
@@ -88,6 +95,9 @@ func (m *deliveryMock) RoundTrip(r *http.Request) (*http.Response, error) {
 		default:
 			panic("unexpected type")
 		}
+		if m.bind != nil && !m.blocked {
+			m.bind(in.PrivateKey)
+		}
 		if m.loseRead {
 			m.unreadable = true
 		}
@@ -101,7 +111,9 @@ func (m *deliveryMock) RoundTrip(r *http.Request) (*http.Response, error) {
 	return &http.Response{Request: r, StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"code":200,"data":` + data + "}"))}, nil
 }
 
-func TestPanelDeliveryFlow(t *testing.T) {
+func TestPanelDeliveryFlow(t *testing.T) { testPanelDelivery(t, "") }
+
+func testPanelDelivery(t *testing.T, binary string) {
 	check := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -135,6 +147,7 @@ func TestPanelDeliveryFlow(t *testing.T) {
 	check(err)
 	root, err := x509.ParseCertificate(caDER)
 	check(err)
+	var issuedKey []byte
 	issue := func() string {
 		version := id.New()
 		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -147,14 +160,16 @@ func TestPanelDeliveryFlow(t *testing.T) {
 		raw, err := x509.MarshalPKCS8PrivateKey(key)
 		check(err)
 		private := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: raw})
+		issuedKey = private
 		seal := func(raw []byte) []byte { v, err := box.Seal("certificate_version", version, raw); check(err); return v }
 		exec(`INSERT INTO certificate_versions(id,certificate_id,serial_number,sha256_fingerprint,certificate_ciphertext,private_key_ciphertext,chain_ciphertext,not_before,not_after)
  VALUES($1,$2,'1',$3,$4,$5,$6,$7,$8)`, version, cert, fingerprint, seal(leaf), seal(private), seal(nil), tmpl.NotBefore, tmpl.NotAfter)
 		exec("UPDATE certificates SET current_certificate_version_id=$1 WHERE id=$2", version, cert)
 		return string(leaf)
 	}
-	mock := &deliveryMock{certs: map[int]string{31: issue()}, active: 31}
-	issue()
+	mock := &deliveryMock{certs: map[int]string{31: issue()}, active: 31, version: "v2.6.1"}
+	originalKey := issuedKey
+	renewedLeaf := issue()
 	server := New(db, box)
 	defer server.StopRealtimeStreams()
 	server.panelTransport = mock
@@ -169,6 +184,10 @@ func TestPanelDeliveryFlow(t *testing.T) {
 			result.Matched = 1
 		}
 		return result
+	}
+	var repair func()
+	if binary != "" {
+		repair = attachOpenResty(t, binary, server, mock, originalKey, &ok)
 	}
 	router := server.Router()
 	call := func(who store.User, path, body string, want int) string {
@@ -196,7 +215,7 @@ func TestPanelDeliveryFlow(t *testing.T) {
 	}
 	create := func(who store.User) string {
 		var p store.Panel
-		check(json.Unmarshal([]byte(call(who, "panels", `{"action":"create","name":"Example","origin":"https://panel.example.org:9443","apiKey":"local-key"}`, 200)), &p))
+		check(json.Unmarshal([]byte(call(who, "panels", `{"action":"create","name":"Example","nodes":["杭州 2"],"origin":"https://panel.example.org:9443","apiKey":"local-key"}`, 200)), &p))
 		return p.ID
 	}
 	panel := create(user)
@@ -231,6 +250,37 @@ func TestPanelDeliveryFlow(t *testing.T) {
 		}
 		return result
 	}
+	// Nodes have overlapping IDs. A failed remote refresh must retain
+	// both inventories and block confirmation until a full refresh succeeds.
+	before := preview("follow", 200)
+	mock.remoteStep = "certificates"
+	call(user, "panels/"+panel, `{"action":"refresh","revision":1}`, 422)
+	var inventory struct{ Panels []store.Panel }
+	check(json.Unmarshal([]byte(call(user, "panels", "", 200)), &inventory))
+	saved := inventory.Panels[0]
+	if saved.FailedStep != "certificates@杭州 2" || len(saved.Snapshot.Nodes) != 1 || saved.Snapshot.Nodes[0].Sites[0].Primary != "app.remote.test" || saved.Snapshot.Sites[0].Primary != "app.example.org" || before.Scope.Site.Primary != "app.example.org" {
+		t.Fatal("incomplete or merged snapshot")
+	}
+	mock.remoteStep = ""
+	action(before, "confirm", "conflict")
+	preview("manual", 409)
+	call(user, "panels/"+panel, `{"action":"refresh","revision":2}`, 200)
+	mock.remoteStep = "missingMaster"
+	preview("manual", 422)
+	mock.remoteStep = "replica"
+	preview("manual", 422)
+	observe := preview("observe", 200)
+	if len(observe.Scope.Source.Replicas) != 1 || observe.Scope.Source.Replicas[0] != "杭州 2" {
+		t.Fatal("missing remote consumer")
+	}
+	mock.remoteStep = ""
+	for _, version := range []string{"v2.6.2", "", "sample-secret"} {
+		mock.version = version
+		if plan := preview("manual", 200); plan.Writable || plan.Scope.HTTPS != nil || plan.Scope.PanelVersion == "" {
+			t.Fatal("unverified version enabled writes")
+		}
+	}
+	mock.version = "v2.6.1"
 	p := action(preview("follow", 200), "confirm", "pending")
 	if p.Scope.HTTPS == nil {
 		t.Fatal("missing HTTPS snapshot")
@@ -247,9 +297,29 @@ func TestPanelDeliveryFlow(t *testing.T) {
 	ok = false
 	send(user, p, 422)
 	ok = true
+	mock.remoteStep = "domains"
+	incomplete := action(p, "deploy", "review")
+	if incomplete.Reason != "read" || incomplete.Delivery != nil {
+		t.Fatal("missing node allowed a deployment")
+	}
+	action(incomplete, "stop", "stopped")
+	mock.remoteStep = ""
+	p = action(preview("follow", 200), "confirm", "pending")
 	mock.drift = true
-	send(user, p, 409)
+	action(action(p, "deploy", "review"), "stop", "stopped")
 	mock.drift = false
+	p = action(preview("follow", 200), "confirm", "pending")
+	original := mock.certs[31]
+	mock.certs[31] = renewedLeaf
+	ok = false
+	changed := action(p, "deploy", "review")
+	if changed.Reason != "changed" || changed.Delivery != nil {
+		t.Fatal("did not pause after external change")
+	}
+	action(changed, "stop", "stopped")
+	mock.certs[31] = original
+	ok = true
+	p = action(preview("follow", 200), "confirm", "pending")
 	roots := server.panelRoots
 	server.panelRoots = x509.NewCertPool()
 	send(user, p, 422)
@@ -288,13 +358,17 @@ func TestPanelDeliveryFlow(t *testing.T) {
 	if mock.writes != 1 {
 		t.Fatal("duplicate delivery")
 	}
-	issue()
-	exec(`WITH j AS (INSERT INTO jobs(id,kind,status,idempotency_scope,idempotency_key,payload,next_run_at)
- VALUES(gen_random_uuid(),'renew','succeeded','test','delivered',jsonb_build_object('certificate_id',$1::uuid),now()) RETURNING id),
+	renew := func() {
+		issue()
+		exec(`WITH j AS (INSERT INTO jobs(id,kind,status,idempotency_scope,idempotency_key,payload,next_run_at)
+ VALUES(gen_random_uuid(),'renew','succeeded','test',gen_random_uuid()::text,jsonb_build_object('certificate_id',$1::uuid),now()) RETURNING id),
  e AS (INSERT INTO workflow_executions(id,job_id,kind,certificate_id,trigger_type,status)
  SELECT gen_random_uuid(),id,'renew',$1,'scheduler','succeeded' FROM j RETURNING id)
  UPDATE certificate_versions SET issued_by_execution_id=(SELECT id FROM e)
  WHERE id=(SELECT current_certificate_version_id FROM certificates WHERE id=$1)`, cert)
+	}
+	renew()
+	check(server.followPanels(ctx))
 	check(server.followPanels(ctx))
 	p = refresh(p)
 	if !p.Following || mock.writes != 2 || p.Delivery.Action != "renew" {
@@ -304,10 +378,23 @@ func TestPanelDeliveryFlow(t *testing.T) {
 	mock.certs[32] = mock.certs[31]
 	action(p, "restore", "conflict")
 	mock.certs[32] = previous
-	mock.drift = true
-	action(p, "restore", "conflict")
-	mock.drift = false
-	p = action(p, "restore", "paused")
+	mock.originMismatch = true
+	if binary != "" {
+		mock.loseRead = true
+	}
+	p = action(p, "restore", "review")
+	if binary != "" {
+		mock.loseRead, mock.unreadable = false, false
+		p = action(p, "readback", "review")
+	}
+	if p.Reason != "restore_failed" {
+		t.Fatal("failed restore not recorded")
+	}
+	mock.originMismatch = false
+	if repair != nil {
+		repair()
+	}
+	p = action(p, "readback", "paused")
 	if p.Following || mock.active != 32 || p.Reason != "restored" {
 		t.Fatal("bad restore")
 	}
@@ -344,6 +431,9 @@ func TestPanelDeliveryFlow(t *testing.T) {
 		t.Fatal("failed reload")
 	}
 	mock.originMismatch = false
+	if repair != nil {
+		repair()
+	}
 	p = action(p, "check", "verified")
 	p = action(p, "handoff", "acknowledged")
 	p = action(p, "enableFollow", "acknowledged")
@@ -394,5 +484,40 @@ func TestPanelDeliveryFlow(t *testing.T) {
 	check(server.followPanels(ctx))
 	if result := refresh(p); result.Following || result.State != "review" || mock.writes != 7 {
 		t.Fatal("unattributed version delivered", result.State)
+	}
+	action(refresh(p), "stop", "stopped")
+	p = action(preview("follow", 200), "confirm", "pending")
+	p = action(p, "deploy", "verified")
+	p = action(p, "handoff", "acknowledged")
+	p = action(p, "enableFollow", "acknowledged")
+	action(p, "stop", "stopped")
+	renew()
+	check(server.followPanels(ctx))
+	if refresh(p).Following || mock.writes != 8 {
+		t.Fatal("stopped plan executed")
+	}
+}
+
+func TestPanelReloadEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		status       string
+		fingerprints []string
+		retry        bool
+	}{
+		{"partial", []string{"old", "new"}, true},
+		{"mismatch", []string{"old"}, true},
+		{"mismatch", []string{"other"}, false},
+		{"partial", []string{"new", "other"}, false},
+		{"partial", []string{"new", ""}, false},
+		{"invalid", []string{"old"}, false},
+		{"incomplete", []string{"old"}, false},
+	} {
+		layer := store.Layer{Status: tc.status, Total: len(tc.fingerprints)}
+		for _, fp := range tc.fingerprints {
+			layer.Addresses = append(layer.Addresses, store.Evidence{Fingerprint: fp})
+		}
+		if panelReloading(layer, "new", "old") != tc.retry {
+			t.Fatal(tc)
+		}
 	}
 }

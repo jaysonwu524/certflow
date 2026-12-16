@@ -63,7 +63,7 @@ func panelSourceIssue(c *onepanel.Certificate) string {
 		c.PushNode == nil || c.PushDir == nil || c.ExecShell == nil || c.Master == nil {
 		return "source"
 	}
-	if *c.PushNode || c.Nodes != "" || *c.PushDir || *c.ExecShell || *c.Master != 0 || strings.EqualFold(c.Provider, "fromMaster") {
+	if len(c.Replicas) > 0 || *c.PushNode || c.Nodes != "" || *c.PushDir || *c.ExecShell || *c.Master != 0 || strings.EqualFold(c.Provider, "fromMaster") {
 		return "external"
 	}
 	return ""
@@ -244,7 +244,8 @@ func (s *Server) panelPlanAction(w http.ResponseWriter, r *http.Request) {
 			conflict()
 		}
 	}
-	origin, keyVersion, ciphertext, err := s.store.PlanConnection(ctx, p.Panel)
+	access, err := s.store.PanelAccess(ctx, p.Panel, 0)
+	origin, keyVersion := access.Origin, access.Generation
 	if err != nil {
 		conflict()
 		return
@@ -254,14 +255,14 @@ func (s *Server) panelPlanAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.Origin, p.KeyVersion = origin, keyVersion
-	key, err := s.box.Open("panel", actor(r).ID+":"+p.Panel+":"+origin, ciphertext)
+	key, err := s.box.Open("panel", actor(r).ID+":"+p.Panel+":"+origin, access.Ciphertext)
 	if err != nil {
 		conflict()
 		return
 	}
 	defer clear(key)
 	readCtx, finish := context.WithTimeout(ctx, 45*time.Second)
-	snap, failed := s.readPanel(readCtx, origin, key)
+	snap, failed := s.readPanel(readCtx, origin, key, access.Nodes)
 	finish()
 	if failed != "" {
 		if p.ID != "" && p.State != "preview" {
@@ -294,8 +295,10 @@ func (s *Server) panelPlanAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	current.Scope.PanelVersion = p.Scope.PanelVersion
 	if p.Mode != "observe" && (p.Scope.HTTPS != nil || (in.Action == "preview" && s.panelWriteIDs[p.Panel])) {
-		cfg, err := onepanel.ReadHTTPS(ctx, s.panelClientTransport(), origin, key, p.SiteID, *current.Scope.Source)
+		cfg, version, err := onepanel.ReadHTTPS(ctx, s.panelClientTransport(), origin, key, p.SiteID, *current.Scope.Source)
+		current.Scope.PanelVersion = version
 		if err == nil {
 			current.Scope.HTTPS = &cfg
 		}
