@@ -84,11 +84,12 @@ func TestAddressEvidence(t *testing.T) {
 	}
 }
 
-type readOnlyALB struct{ protocol string }
+type readOnlyALB struct{ protocol, certificates string }
 
 func (a readOnlyALB) ReadListener(context.Context, alb.Credentials, string, string) (alb.ListenerEvidence, error) {
 	var result alb.ListenerEvidence
-	err := json.Unmarshal([]byte(`{"LoadBalancerId":"origin","ListenerPort":443,"Certificates":[{"CertificateId":"managed","IsDefault":true}]}`), &result)
+	result.LoadBalancerID, result.Port = "origin", 443
+	err := json.Unmarshal([]byte(a.certificates), &result.Certificates)
 	result.Protocol = a.protocol
 	return result, err
 }
@@ -130,13 +131,30 @@ func TestReadOnlyVerification(t *testing.T) {
 		t.Fatal("unexpected endpoint")
 		return store.Layer{}
 	}
-	r := p.observe(t.Context(), c, readOnlyALB{"HTTPS"}, observe)
+	const managed = `{"CertificateId":"managed","IsDefault":true}`
+	const other = `{"CertificateId":"other","IsDefault":true}`
+	cloud := readOnlyALB{"HTTPS", "[" + managed + "]"}
+	r := p.observe(t.Context(), c, cloud, observe)
 	if r.Binding != "verified" || r.Origin.Status != "partial" || r.Public.Status != "independent" || calls != 2 {
 		t.Fatalf("unexpected observation: %+v", r)
 	}
-	c.Protocol = "QUIC"
-	r = p.observe(t.Context(), c, readOnlyALB{"QUIC"}, observe)
-	if calls != 2 || r.Origin.Status != "unsupported" || r.Public.Status != "unsupported" {
+	for certs, want := range map[string]string{
+		"[]":                                   "unavailable",
+		"[" + other + "," + managed + "]":      "unavailable",
+		"[" + managed + "," + other + "]":      "unavailable",
+		`[{"IsDefault":true},` + managed + "]": "unavailable",
+		"[" + other + "]":                      "mismatch",
+	} {
+		cloud.certificates = certs
+		r = p.observe(t.Context(), c, cloud, observe)
+		if r.Binding != want || r.Origin.Status != "partial" || r.Public.Status != "independent" {
+			t.Fatalf("defaults %s: %+v", certs, r)
+		}
+	}
+	calls = 0
+	c.Protocol, cloud.protocol = "QUIC", "QUIC"
+	r = p.observe(t.Context(), c, cloud, observe)
+	if calls != 0 || r.Origin.Status != "unsupported" || r.Public.Status != "unsupported" {
 		t.Fatal("unexpected QUIC probe")
 	}
 }

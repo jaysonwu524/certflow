@@ -140,7 +140,7 @@ func (c *Client) ReplaceDefaultCertificate(ctx context.Context, credentials Cred
 		return err
 	}
 	if expected != "" {
-		current := listener.defaultID()
+		current := listener.DefaultID()
 		if current == certificateID && current != "" {
 			return record(current)
 		}
@@ -183,7 +183,7 @@ func (c *Client) ReplaceDefaultCertificate(ctx context.Context, credentials Cred
 	if readErr != nil {
 		return readErr
 	}
-	current := live.defaultID()
+	current := live.DefaultID()
 	if err != nil && current == expected {
 		return err
 	}
@@ -196,13 +196,14 @@ func (c *Client) ReplaceDefaultCertificate(ctx context.Context, credentials Cred
 	return nil
 }
 
-func (l ListenerEvidence) defaultID() string {
+// DefaultID returns an empty ID when the default is missing or ambiguous.
+func (l ListenerEvidence) DefaultID() string {
 	current := ""
 	for _, cert := range l.Certificates {
 		if !cert.Default {
 			continue
 		}
-		if current != "" || cert.ID == "" {
+		if current != "" || strings.TrimSpace(cert.ID) == "" {
 			return ""
 		}
 		current = cert.ID

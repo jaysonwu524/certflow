@@ -111,14 +111,7 @@ func readBaseline(ctx context.Context, keys alb.Credentials, region string, l st
 		return b, store.ErrRecheck
 	}
 	b.Status = live.Status
-	for _, item := range live.Certificates {
-		if item.Default {
-			if b.Default != "" {
-				return b, store.ErrRecheck
-			}
-			b.Default = item.ID
-		}
-	}
+	b.Default = live.DefaultID()
 	if b.Default == "" {
 		return b, store.ErrRecheck
 	}
