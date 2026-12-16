@@ -230,6 +230,13 @@ func TestPanelFlow(t *testing.T) {
 	if !strings.Contains(call(user, path, preflight, 200), `"issue":"source"`) {
 		t.Fatal("expected incomplete source")
 	}
+	// Inventory and compatibility checks must not count as confirming an
+	// observation plan in the first-week activation funnel.
+	var attributed bool
+	check(conn.QueryRow(ctx, "SELECT EXISTS(SELECT FROM operations_first_entry WHERE owner_id=$1)", user.ID).Scan(&attributed))
+	if attributed {
+		t.Fatal("read-only inventory attributed as a confirmed plan")
+	}
 	// A connection removed while reading settings invalidates the response.
 	mock.onVersion = func() {
 		call(user, path, `{"action":"remove","revision":7}`, 204)
