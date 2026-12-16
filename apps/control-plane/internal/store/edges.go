@@ -86,15 +86,19 @@ func (s *Store) EdgePlans(ctx context.Context) ([]EdgePlan, []EdgeChoice, error)
 	if err != nil {
 		return nil, nil, err
 	}
-	rows, err = s.pool.Query(ctx, `SELECT c.id,c.name,ARRAY(SELECT domain FROM certificate_domains WHERE certificate_id=c.id ORDER BY position)
+	choices, err := s.IssuedChoices(ctx)
+	return plans, choices, err
+}
+
+func (s *Store) IssuedChoices(ctx context.Context) ([]EdgeChoice, error) {
+	rows, err := s.pool.Query(ctx, `SELECT c.id,c.name,ARRAY(SELECT domain FROM certificate_domains WHERE certificate_id=c.id ORDER BY position)
  FROM certificates c JOIN certificate_versions v ON v.id=c.current_certificate_version_id
  WHERE c.owner_user_id=$1 AND c.deleted_at IS NULL AND c.status IN ('issued','expiring','renewing')
  AND v.revoked_at IS NULL AND now() BETWEEN v.not_before AND v.not_after ORDER BY c.name`, actorID(ctx))
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	choices, err := pgx.CollectRows(rows, pgx.RowToStructByPos[EdgeChoice])
-	return plans, choices, err
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[EdgeChoice])
 }
 
 func (s *Store) EdgeMaterial(ctx context.Context, p EdgePlan) (EdgeMaterial, error) {

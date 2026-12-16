@@ -40,6 +40,7 @@ import (
 
 type Server struct {
 	panelTransport http.RoundTripper
+	panelProbe     func(context.Context, string, string, string) bool
 	store          *store.Store
 	box            *cryptobox.Box
 	sessionTTL     time.Duration
@@ -171,6 +172,9 @@ func (s *Server) Router() http.Handler {
 		api.Delete("/automations/{automationID}", s.deleteAutomation)
 		api.Post("/automations/{automationID}/run", s.runAutomation)
 		api.Get("/workspace", s.workspace)
+		api.Get("/panel-plans", s.listPanelPlans)
+		api.Post("/panel-plans", s.panelPlanAction)
+		api.Post("/panel-plans/{planID}", s.panelPlanAction)
 		api.Get("/panels", s.listPanels)
 		api.Post("/panels", s.panelAction)
 		api.Post("/panels/{panelID}", s.panelAction)

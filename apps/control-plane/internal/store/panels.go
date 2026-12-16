@@ -44,12 +44,22 @@ func (s *Store) SavePanel(ctx context.Context, p Panel, ciphertext []byte) (bool
 	tag, err := s.pool.Exec(ctx, `UPDATE panel_connections SET revision=revision+1,attempted_at=now(),failed_step=$4,
  checked_at=CASE WHEN $4='' THEN now() ELSE checked_at END,
  snapshot=CASE WHEN $4='' THEN $5::jsonb ELSE snapshot END,
- key_ciphertext=coalesce($6,key_ciphertext)
+ key_ciphertext=coalesce($6,key_ciphertext),key_version=key_version+CASE WHEN $6 IS NULL THEN 0 ELSE 1 END
  WHERE owner_id=$1 AND id=$2 AND revision=$3`, actorID(ctx), p.ID, p.Revision, p.FailedStep, p.Snapshot, ciphertext)
 	return tag.RowsAffected() == 1, err
 }
 
 func (s *Store) RemovePanel(ctx context.Context, id string, revision int64) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM panel_connections WHERE owner_id=$1 AND id=$2 AND revision=$3`, actorID(ctx), id, revision)
-	return tag.RowsAffected() == 1, err
+	var removed bool
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// Serialize with confirmation, then check reservations in a fresh statement.
+		if _, err := tx.Exec(ctx, `SELECT id FROM panel_connections WHERE owner_id=$1 AND id=$2 FOR UPDATE`, actorID(ctx), id); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `DELETE FROM panel_connections WHERE owner_id=$1 AND id=$2 AND revision=$3
+ AND NOT EXISTS(SELECT FROM panel_plans WHERE panel_id=$2 AND state NOT IN ('preview','stopped'))`, actorID(ctx), id, revision)
+		removed = tag.RowsAffected() == 1
+		return err
+	})
+	return removed, err
 }

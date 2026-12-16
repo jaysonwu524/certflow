@@ -216,3 +216,9 @@ func inspect(ctx context.Context, addresses []netip.Addr, mode string, probe fun
 func EdgeSample(ctx context.Context, host, fingerprint string) store.Layer {
 	return measure(ctx, host, host, fingerprint, "direct")
 }
+
+// PanelOrigin checks the panel host's HTTPS listener with the website's SNI.
+// The caller must explicitly confirm that the panel host is the site origin.
+func PanelOrigin(ctx context.Context, origin, host, fingerprint string) bool {
+	return measure(ctx, origin, host, fingerprint, "direct").Status == "verified"
+}

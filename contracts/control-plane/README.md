@@ -74,3 +74,20 @@ POST /api/v1/panels/{id} requires the latest `revision` and one action.
 - `remove` deletes the local connection and inventory and returns 204. No panel resources are changed.
 
 Successful refresh and rotation return the connection ID. Duplicate, unavailable or stale connections return 409. Input or panel read errors return 422 with a stable code. No panel response bodies, API keys or private keys are returned.
+
+### 1Panel website plans
+
+Migration 036 adds connection key generations and website plans. All actions are scoped to the signed-in user, including administrators. No action schedules deployment, changes a renewal policy or writes to 1Panel.
+
+GET /api/v1/panel-plans reads local data only and returns `certificates` (choices with `id`, `name`, `domains`) and `plans` (including stopped plans, excluding previews). Each plan includes `id`, `revision`, `panel`, `origin`, `siteId`, `mode`, `certificate`, `version`, `scope`, `state`, `reason`, `updated`, `verified`, `expires` and `stale`. Expiry applies to previews. The scope captures the selected site, other sites sharing the binding, original certificate metadata and optional target. The original fingerprint is computed from the public leaf. A stale record needs a new check. Stored results do not imply continuous monitoring.
+
+POST /api/v1/panel-plans accepts `action` set to `preview`, a connection UUID in `panel`, numeric `siteId` and `mode` set to `observe`, `manual` or `follow`. Supply a managed certificate UUID in `certificate` only for manual or follow mode. Returns a ten-minute preview after a complete inventory read. Manual and follow require an independent running HTTPS site with concrete names on port 443, a ready source with known distribution and renewal settings, and a valid current leaf covering every HTTPS name. Pending issuance or renewal jobs block manual and follow plans. Follow also requires enabled automatic renewal in CertFlow.
+
+POST /api/v1/panel-plans/{id} requires the latest `revision` and one action. Success returns the updated plan.
+
+- `confirm` revalidates the preview and saves an observing or pending plan. Manual and follow require `acknowledge` set to true. One live plan per connection and website is allowed. Manual and follow additionally reserve the normalized panel origin and website ID across accounts. Different aliases for a server are not correlated.
+- `check` rereads the scope, including when resuming a paused plan. Shared bindings, panel renewal or non-manual ownership, and mismatched versions remain pending with reason `shared`, `authority` or `version`. Only eligible manual and follow checks require `sameOrigin` set to true. These verify the panel host on public port 443 with each website SNI. Failure returns pending with reason `origin`. Success records `verified` or retains an existing acknowledgment.
+- `handoff` requires a verified follow plan within ten minutes of verification and both `sameOrigin` and `acknowledge` set to true. Repeats inventory and TLS checks before recording `acknowledged`. The user attests to a single renewal authority. This records responsibility only.
+- `pause` keeps the reservation and clears verification. `stop` releases it and retains the snapshot until connection removal. Neither contacts the panel. Stop all live plans before removing a connection or deleting the referenced certificate.
+
+A changed scope or failed read during check or handoff returns a plan in `review` with reason `changed` or `read`. Stop and preview again. Expired previews, stale revisions, invalid transitions and conflicting reservations return 409. Invalid input, missing acknowledgments and unsupported previews return 422.

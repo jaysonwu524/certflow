@@ -86,7 +86,7 @@ func (s *Server) panelAction(w http.ResponseWriter, r *http.Request) {
 			return false
 		}
 		if !ok {
-			writeError(w, 409, "panel_conflict", "Duplicate or changed connection. Refresh the list.")
+			writeError(w, 409, "panel_conflict", "Connection already exists, changed or has active plans. Stop plans before removal.")
 			return false
 		}
 		return true
@@ -133,24 +133,12 @@ func (s *Server) panelAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer clear(key)
-	transport := s.panelTransport
-	if transport == nil {
-		transport = &http.Transport{DialContext: panelDial, TLSHandshakeTimeout: 8 * time.Second}
-	}
-	p.Snapshot, p.FailedStep = onepanel.Discover(ctx, transport, p.Origin, key)
+	p.Snapshot, p.FailedStep = s.readPanel(ctx, p.Origin, key)
 	if p.FailedStep != "" {
-		// Preserve the last complete snapshot and key. A failed trial with a new
-		// key must not mark the existing connection unhealthy.
 		if in.Action == "refresh" && !saved(s.store.SavePanel(r.Context(), p, nil)) {
 			return
 		}
-		messages := map[string]string{
-			"sites":        "Could not read websites. Check public HTTPS, panel version, time, API access and IP allowlist.",
-			"certificates": "Certificate list incomplete. Check read permissions.",
-			"domains":      "Could not read website domains. Check permissions and retry.",
-			"bindings":     "Site and certificate links changed. Refresh and retry.",
-		}
-		writeError(w, 422, "panel_"+p.FailedStep, messages[p.FailedStep])
+		panelReadError(w, p.FailedStep)
 		return
 	}
 	var ciphertext []byte
@@ -165,4 +153,22 @@ func (s *Server) panelAction(w http.ResponseWriter, r *http.Request) {
 	if saved(s.store.SavePanel(ctx, p, ciphertext)) {
 		writeJSON(w, 200, map[string]string{"id": p.ID})
 	}
+}
+
+func (s *Server) readPanel(ctx context.Context, origin string, key []byte) (onepanel.Snapshot, string) {
+	transport := s.panelTransport
+	if transport == nil {
+		transport = &http.Transport{DialContext: panelDial, TLSHandshakeTimeout: 8 * time.Second}
+	}
+	return onepanel.Discover(ctx, transport, origin, key)
+}
+
+func panelReadError(w http.ResponseWriter, step string) {
+	messages := map[string]string{
+		"sites":        "Could not read websites. Check public HTTPS, panel version, time, API access and IP allowlist.",
+		"certificates": "Certificate list incomplete. Check read permissions.",
+		"domains":      "Could not read website domains. Check permissions and retry.",
+		"bindings":     "Site and certificate links changed. Refresh and retry.",
+	}
+	writeError(w, 422, "panel_"+step, messages[step])
 }

@@ -6,12 +6,15 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,6 +30,8 @@ type Site struct {
 	Primary  string   `json:"primaryDomain"`
 	Protocol string   `json:"protocol"`
 	Status   string   `json:"status"`
+	Children []string `json:"childSites"`
+	Parent   string   `json:"parentSite"`
 	Mismatch bool     `json:"sslDomainMismatch"`
 	Domains  []Domain `json:"domains"`
 }
@@ -41,14 +46,39 @@ type Domain struct {
 // Only these fields are decoded. The upstream SSL response can also include
 // private keys, ACME and DNS configuration, paths and scripts.
 type Certificate struct {
-	ID        int64      `json:"id"`
-	Primary   string     `json:"primaryDomain"`
-	Domains   string     `json:"domains"`
-	Provider  string     `json:"provider"`
-	Status    string     `json:"status"`
-	Expiry    *time.Time `json:"expireDate"`
-	AutoRenew *bool      `json:"autoRenew"`
-	Websites  []Binding  `json:"websites"`
+	ID          int64      `json:"id"`
+	Primary     string     `json:"primaryDomain"`
+	Domains     string     `json:"domains"`
+	Provider    string     `json:"provider"`
+	Status      string     `json:"status"`
+	Expiry      *time.Time `json:"expireDate"`
+	AutoRenew   *bool      `json:"autoRenew"`
+	Fingerprint string     `json:"fingerprint,omitempty"`
+	PushNode    *bool      `json:"pushNode"`
+	Nodes       string     `json:"nodes,omitempty"`
+	Master      *int64     `json:"masterSslId"`
+	PushDir     *bool      `json:"pushDir"`
+	ExecShell   *bool      `json:"execShell"`
+	Websites    []Binding  `json:"websites"`
+}
+
+// Decode the public leaf only long enough to derive its identity. Never
+// accept a fingerprint supplied by the panel in place of the certificate.
+type remoteCertificate struct {
+	Certificate
+	PEM string `json:"pem"`
+}
+
+func (r remoteCertificate) metadata() Certificate {
+	c := r.Certificate
+	c.Fingerprint = ""
+	if block, _ := pem.Decode([]byte(r.PEM)); block != nil && block.Type == "CERTIFICATE" {
+		if leaf, err := x509.ParseCertificate(block.Bytes); err == nil {
+			c.Fingerprint = fmt.Sprintf("%x", sha256.Sum256(leaf.Raw))
+		}
+	}
+	slices.SortFunc(c.Websites, func(a, b Binding) int { return strings.Compare(a.Primary, b.Primary) })
+	return c
 }
 
 type Binding struct {
@@ -149,9 +179,13 @@ func Discover(ctx context.Context, transport http.RoundTripper, origin string, k
 	if err != nil {
 		return Snapshot{}, "sites"
 	}
-	certs, err := pages(ctx, c, "ssl/search", "created_at", func(c Certificate) (int64, string) { return c.ID, c.Primary })
+	remote, err := pages(ctx, c, "ssl/search", "created_at", func(c remoteCertificate) (int64, string) { return c.ID, c.Primary })
 	if err != nil {
 		return Snapshot{}, "certificates"
+	}
+	certs := make([]Certificate, len(remote))
+	for i, r := range remote {
+		certs[i] = r.metadata()
 	}
 	byID := map[int64]string{}
 	for i := range sites {
@@ -169,12 +203,19 @@ func Discover(ctx context.Context, transport http.RoundTripper, origin string, k
 				return Snapshot{}, "domains"
 			}
 		}
+		slices.SortFunc(names, func(a, b Domain) int {
+			if a.Name == b.Name {
+				return a.Port - b.Port
+			}
+			return strings.Compare(a.Name, b.Name)
+		})
+		slices.Sort(site.Children)
 		site.Domains = names
 	}
 	bound := map[int64]bool{}
 	for i := range certs {
 		cert := &certs[i]
-		if len(cert.Domains) > 16384 || len(cert.Provider) > 64 || len(cert.Status) > 64 || cert.Websites == nil {
+		if len(cert.Nodes) > 4096 || len(cert.Domains) > 16384 || len(cert.Provider) > 64 || len(cert.Status) > 64 || cert.Websites == nil {
 			return Snapshot{}, "certificates"
 		}
 		if cert.Expiry != nil && cert.Expiry.IsZero() {

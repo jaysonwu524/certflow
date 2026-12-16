@@ -1073,6 +1073,7 @@ func (s *Store) DeleteCertificate(ctx context.Context, certificateID string) err
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (
 		SELECT 1 FROM automation_tasks WHERE certificate_id=$1 AND deleted_at IS NULL
 		  AND NOT (lifecycle_managed AND action_type='renew_certificate' AND NOT enabled AND owner_user_id::text=$2)
+		UNION ALL SELECT 1 FROM panel_plans WHERE certificate_id=$1 AND state NOT IN ('preview','stopped')
 		UNION ALL SELECT 1 FROM edge_plans WHERE certificate_id=$1 AND state NOT IN ('preview','cancelled')
 		UNION ALL SELECT 1 FROM certificate_deployments WHERE certificate_id=$1 AND enabled
 		UNION ALL SELECT 1 FROM jobs WHERE payload->>'certificate_id'=$1::text AND kind IN ('issue','renew','deploy')

@@ -25,35 +25,8 @@ import { apiRequest } from "@/lib/api-client";
 import { ApiError } from "@/lib/api-error";
 import { formatDate, formatDateTime } from "@/lib/presentation";
 import Link from "@/components/ui/app-link";
+import type { Certificate, Panel } from "@/lib/panel";
 
-type Site = {
-  id: number;
-  primaryDomain: string;
-  protocol: string;
-  status: string;
-  sslDomainMismatch: boolean;
-  domains: { domain: string; port: number; ssl: boolean }[];
-};
-type Certificate = {
-  id: number;
-  primaryDomain: string;
-  domains: string;
-  provider: string;
-  status: string;
-  expireDate: string | null;
-  autoRenew: boolean | null;
-  websites: { id: number; primaryDomain: string }[];
-};
-type Panel = {
-  id: string;
-  name: string;
-  origin: string;
-  revision: number;
-  checked: string;
-  attempted: string;
-  failedStep: string;
-  snapshot: { sites: Site[]; certificates: Certificate[] };
-};
 type Action = "create" | "rotate" | "remove" | "refresh";
 type Dialog = { action: "create" } | { action: "rotate" | "remove"; target: Panel };
 const api = "/api/panels";
@@ -219,6 +192,9 @@ export default function Servers() {
                 : "On-demand panel data only. No renewal, deployment or reload. Public HTTPS has not been verified."}
             </small>
             <div className="flex gap-2 flex-wrap">
+              <Link className="self-center text-sm" href={"/workspace/panels?panel=" + panel.id}>
+                {zh ? "接管计划" : "Website plans"}
+              </Link>
               <Button
                 size="sm"
                 variant="secondary"
@@ -319,8 +295,8 @@ export default function Servers() {
               <Alert status="warning">
                 <Alert.Content>
                   {zh
-                    ? "将删除 CertFlow 保存的连接、密钥和网站清单。1Panel 上的网站、证书和续签设置保持不变。"
-                    : "Deletes the saved connection, key and inventory in CertFlow. Websites, certificates and renewal settings on 1Panel stay unchanged."}
+                    ? "将删除 CertFlow 保存的连接、密钥、网站清单和已停止的计划。1Panel 上的网站、证书和续签设置保持不变。"
+                    : "Deletes the saved connection, key, inventory and stopped plans in CertFlow. Websites, certificates and renewal settings on 1Panel stay unchanged."}
                 </Alert.Content>
               </Alert>
             ) : (
@@ -490,6 +466,9 @@ function Inventory({ panel }: { panel: Panel }) {
                     <small>{zh ? "未确认关联证书" : "No confirmed certificate mapping"}</small>
                   )}
                 </div>
+                <Link href={"/workspace/panels?panel=" + panel.id + "&site=" + site.id}>
+                  {zh ? "查看接管计划" : "Review website plan"}
+                </Link>
               </article>
             );
           })}
