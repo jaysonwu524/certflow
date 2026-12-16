@@ -218,3 +218,43 @@ func TestOperationsEconomics(t *testing.T) {
 		t.Fatal("incomplete month")
 	}
 }
+
+func TestOperationsAssessment(t *testing.T) {
+	f := newLifecycleFixture(t)
+	ctx, check := f.ctx, f.check
+	sql := func(q string, args ...any) { t.Helper(); _, err := f.conn.Exec(ctx, q, args...); check(err) }
+	read := func() store.Operations { t.Helper(); r, err := f.db.AdminOperations(ctx, "30"); check(err); return r }
+	sql("UPDATE users SET created_at=now()-interval '9 days' WHERE id=$1", f.user)
+	if r := read(); r.Activation.Unknown != 1 || r.Allowances != nil {
+		t.Fatal("historical data treated as covered", r.Activation)
+	}
+	sql("UPDATE operations_activation_start SET started_at=now()-interval '12 days'")
+	sql("INSERT INTO users(id,email,password_hash,role,status,created_at) VALUES(gen_random_uuid(),'waiting@example.test','unused','user','active',now()-interval '2 days')")
+	cert, version, execution := id.New(), id.New(), id.New()
+	sql("INSERT INTO certificates(id,owner_user_id,name,key_algorithm,challenge_type,status) VALUES($1,$2,'example.org','ecdsa_p256','dns_01','issued')", cert, f.user)
+	sql(`WITH j AS (INSERT INTO jobs(id,kind,status,idempotency_scope,idempotency_key,payload,next_run_at)
+ VALUES(gen_random_uuid(),'issue','succeeded','ops','activation','{}',now()) RETURNING id)
+ INSERT INTO workflow_executions(id,job_id,kind,certificate_id,trigger_type,status)
+ SELECT $1,id,'issue',$2,'manual','succeeded' FROM j`, execution, cert)
+	sql(`INSERT INTO certificate_versions(id,certificate_id,serial_number,sha256_fingerprint,certificate_ciphertext,private_key_ciphertext,chain_ciphertext,not_before,not_after,created_at,issued_by_execution_id)
+ VALUES($1,$2,'1','test','test','test','test',now()-interval '9 days',now()+interval '30 days',now()-interval '8 days',$3)`, version, cert, execution)
+	sql(`INSERT INTO operations_delivery(version_id,owner_id,product,target_id,issued_at,delivered_at,manual)
+ SELECT $1,$2,'cdn',gen_random_uuid(),now()-interval '8 days',now()-d*interval '1 day',d=6 FROM unnest(ARRAY[6,1]) d`, version, f.user)
+	if a := read().Activation; a.Eligible != 1 || a.Issued != 1 || a.Pending != 1 || a.Delivered != 0 {
+		t.Fatalf("manual or late activation %+v", a)
+	}
+	sql("UPDATE operations_delivery SET manual=false")
+	if a := read().Activation; a.Delivered != 1 || a.Verified != 0 || a.MedianHours == nil || *a.MedianHours < 71.9 || *a.MedianHours > 72.1 {
+		t.Fatalf("activation %+v", a)
+	}
+	sql("UPDATE operations_delivery SET public_verified_at=delivered_at")
+	sql(`INSERT INTO operations_days(day,sampled_at) SELECT day,(day+time '23:55') AT TIME ZONE 'Asia/Shanghai'
+ FROM (SELECT date_trunc('month',now() AT TIME ZONE 'Asia/Shanghai')::date-n AS day FROM generate_series(1,40) n) series`)
+	sql(`INSERT INTO operations_daily(day,owner_id,sites,targets,unmapped)
+ SELECT day,md5(n::text)::uuid,CASE WHEN n<=20 AND day<$1::text::date+7 THEN 4 WHEN n>20 AND day<$1::text::date+6 THEN 4 ELSE 1 END,6,0
+ FROM operations_days CROSS JOIN generate_series(1,100) n WHERE day>=$1::text::date`, read().Cost.Month+"-01")
+	r := read()
+	if r.Activation.Verified != 1 || len(r.Allowances) != 6 || r.Allowances[1] != (store.Allowance{Metric: "sites", Free: 3, Accounts: 100, Candidates: 20, Transient: 80}) || r.Allowances[5].Candidates != 100 {
+		t.Fatalf("wrong cohorts %+v %+v", r.Activation, r.Allowances)
+	}
+}

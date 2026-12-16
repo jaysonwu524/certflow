@@ -156,6 +156,12 @@ func TestCrossTargetRenewal(t *testing.T) {
 	}
 	// The first version had three automatic listeners. The renewal had
 	// two listeners, three edge domains and one panel site. Only b needed help.
+	var public int
+	check(f.conn.QueryRow(ctx, `SELECT count(public_verified_at) FROM operations_delivery
+ WHERE version_id=$1 AND product IN ('cdn','dcdn','oss')`, latest.Version).Scan(&public))
+	if public != 3 {
+		t.Fatalf("verified edge deliveries %d", public)
+	}
 	var total, delivered, assisted int
 	check(f.conn.QueryRow(ctx, `SELECT count(*),count(delivered_at),count(*) FILTER(WHERE manual)
  FROM operations_delivery WHERE version_id=$1`, latest.Version).Scan(&total, &delivered, &assisted))

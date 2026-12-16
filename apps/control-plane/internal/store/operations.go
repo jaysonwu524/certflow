@@ -22,6 +22,8 @@ type DeliveryStats struct {
 }
 
 type Operations struct {
+	Activation   Activation          `json:"activation"`
+	Allowances   []Allowance         `json:"allowances"`
 	Distribution []UsageBand         `json:"distribution"`
 	Cohorts      []Cohort            `json:"cohorts"`
 	Growth       *Growth             `json:"growth"`
@@ -107,6 +109,14 @@ func (s *Store) SampleOperations(ctx context.Context) error {
  AND r.created_at >= (SELECT max(sampled_at) FROM operations_days) - interval '10 minutes'
  AND r.created_at BETWEEN v.not_before AND v.not_after
  GROUP BY v.id,c.id
+ ON CONFLICT DO NOTHING`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO operations_renewal_only(owner_id,first_seen)
+ SELECT DISTINCT c.owner_id,now() FROM operations_certificates c JOIN operations_accounts a ON a.id=c.owner_id
+ WHERE a.created_at>=now()-interval '168 hours' AND c.valid AND c.renew
+ AND NOT EXISTS(SELECT FROM operations_targets t WHERE t.owner_id=c.owner_id)
+ AND NOT EXISTS(SELECT FROM operations_delivery d WHERE d.owner_id=c.owner_id)
  ON CONFLICT DO NOTHING`); err != nil {
 			return err
 		}
@@ -247,7 +257,10 @@ func (s *Store) AdminOperations(ctx context.Context, period string) (Operations,
 		if err != nil {
 			return err
 		}
-		return loadEconomics(ctx, tx, &out, monthEnd)
+		if err := loadEconomics(ctx, tx, &out, monthEnd); err != nil {
+			return err
+		}
+		return loadAssessment(ctx, tx, &out, start, end)
 	})
 	return out, err
 }
