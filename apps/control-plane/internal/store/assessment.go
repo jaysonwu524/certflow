@@ -126,7 +126,7 @@ func loadReview(ctx context.Context, tx pgx.Tx, out *Operations) error {
 		r.Owners, r.Due, r.OnTime = out.Owners, out.Due, out.OnTime
 		return nil
 	}
-	return tx.QueryRow(ctx, operationsPeriod, start, end).Scan(nil, nil, &r.Owners, &r.Due, &r.OnTime)
+	return tx.QueryRow(ctx, operationsPeriod, start, end).Scan(nil, nil, &r.Owners, &r.Due, &r.OnTime, nil)
 }
 
 func loadAssessment(ctx context.Context, tx pgx.Tx, out *Operations, start, end time.Time) error {

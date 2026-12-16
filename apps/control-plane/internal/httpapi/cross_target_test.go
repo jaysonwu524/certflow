@@ -177,6 +177,34 @@ func TestCrossTargetRenewal(t *testing.T) {
 		t.Fatalf("delivery report %+v", report.Delivery)
 	}
 
+	// A subsequent pause cannot rewrite successful deliveries. Simulate
+	// missing receipts on three distinct products for the renewal only.
+	lifecycle("pause", sites[0])
+	lifecycle("resume", sites[0])
+	_, err = f.conn.Exec(ctx, `UPDATE operations_delivery SET delivered_at=NULL,manual=false
+ WHERE version_id=$1 AND (target_id=$2 OR product IN ('oss','1panel'))`, latest.Version, sites[1])
+	check(err)
+	lifecycle("pause", sites[1])
+	_, err = f.conn.Exec(ctx, `UPDATE panel_plans SET following=false,state='paused' WHERE id=$1`, plan.ID)
+	check(err)
+	_, err = f.conn.Exec(ctx, `UPDATE edge_plans SET state='cancelled' WHERE product='oss'`)
+	check(err)
+	checkBreakdown := func(paused, detached int) {
+		t.Helper()
+		r, err := db.AdminOperations(ctx, "7")
+		check(err)
+		all := r.Delivery[0]
+		if all.Paused != paused || all.Detached != detached || all.Mature != 9 || all.Automatic != 6 || all.Complete != 1 {
+			t.Fatalf("interrupted %+v", r.Delivery)
+		}
+	}
+	checkBreakdown(2, 1)
+	lifecycle("detach", sites[1])
+	checkBreakdown(1, 2)
+	_, err = f.conn.Exec(ctx, `UPDATE operations_delivery SET delivered_at=now() WHERE version_id=$1 AND product='1panel'`, latest.Version)
+	check(err)
+	checkBreakdown(0, 2)
+
 }
 
 // The panel starts with its own shared certificate, signed by the same local CA.

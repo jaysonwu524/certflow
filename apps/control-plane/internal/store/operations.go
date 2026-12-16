@@ -9,6 +9,8 @@ import (
 )
 
 type DeliveryStats struct {
+	Paused            int    `json:"paused"`
+	Detached          int    `json:"detached"`
 	Late              int    `json:"late"`
 	Product           string `json:"product"`
 	Mature            int    `json:"mature"`
@@ -22,39 +24,42 @@ type DeliveryStats struct {
 }
 
 type Operations struct {
-	Review       PilotReview         `json:"review"`
-	Activation   Activation          `json:"activation"`
-	Allowances   []Allowance         `json:"allowances"`
-	Distribution []UsageBand         `json:"distribution"`
-	Cohorts      []Cohort            `json:"cohorts"`
-	Growth       *Growth             `json:"growth"`
-	Cost         MonthlyCost         `json:"cost"`
-	Invalid      int                 `json:"invalid"`
-	Unscheduled  int                 `json:"unscheduled"`
-	Unresolved   int                 `json:"unresolved"`
-	Delivery     []DeliveryStats     `json:"delivery"`
-	AsOf         time.Time           `json:"asOf"`
-	Enabled      int                 `json:"enabled"`
-	LoggedIn     int                 `json:"loggedIn"`
-	Excluded     int                 `json:"excluded"`
-	Managed      int                 `json:"managed"`
-	RenewalOnly  int                 `json:"renewalOnly"`
-	Sites        int                 `json:"sites"`
-	Unmapped     int                 `json:"unmapped"`
-	Targets      int                 `json:"targets"`
-	Urgent       int                 `json:"urgent"`
-	AtRisk       int                 `json:"atRisk"`
-	Incidents    int                 `json:"incidents"`
-	Start        string              `json:"start"`
-	End          string              `json:"end"`
-	Registered   int                 `json:"registered"`
-	Renewed      int                 `json:"renewed"`
-	Owners       int                 `json:"owners"`
-	Due          int                 `json:"due"`
-	OnTime       int                 `json:"onTime"`
-	FirstDay     *string             `json:"firstDay"`
-	Products     []OperationsProduct `json:"products"`
-	Days         []OperationsDay     `json:"days"`
+	OldestIncidentMinutes *int64              `json:"oldestIncidentMinutes"`
+	OpenIncidents         int                 `json:"openIncidents"`
+	ManualRenewals        int                 `json:"manualRenewals"`
+	Review                PilotReview         `json:"review"`
+	Activation            Activation          `json:"activation"`
+	Allowances            []Allowance         `json:"allowances"`
+	Distribution          []UsageBand         `json:"distribution"`
+	Cohorts               []Cohort            `json:"cohorts"`
+	Growth                *Growth             `json:"growth"`
+	Cost                  MonthlyCost         `json:"cost"`
+	Invalid               int                 `json:"invalid"`
+	Unscheduled           int                 `json:"unscheduled"`
+	Unresolved            int                 `json:"unresolved"`
+	Delivery              []DeliveryStats     `json:"delivery"`
+	AsOf                  time.Time           `json:"asOf"`
+	Enabled               int                 `json:"enabled"`
+	LoggedIn              int                 `json:"loggedIn"`
+	Excluded              int                 `json:"excluded"`
+	Managed               int                 `json:"managed"`
+	RenewalOnly           int                 `json:"renewalOnly"`
+	Sites                 int                 `json:"sites"`
+	Unmapped              int                 `json:"unmapped"`
+	Targets               int                 `json:"targets"`
+	Urgent                int                 `json:"urgent"`
+	AtRisk                int                 `json:"atRisk"`
+	Incidents             int                 `json:"incidents"`
+	Start                 string              `json:"start"`
+	End                   string              `json:"end"`
+	Registered            int                 `json:"registered"`
+	Renewed               int                 `json:"renewed"`
+	Owners                int                 `json:"owners"`
+	Due                   int                 `json:"due"`
+	OnTime                int                 `json:"onTime"`
+	FirstDay              *string             `json:"firstDay"`
+	Products              []OperationsProduct `json:"products"`
+	Days                  []OperationsDay     `json:"days"`
 }
 type OperationsProduct struct {
 	Product string `json:"product"`
@@ -141,6 +146,8 @@ func (s *Store) SampleOperations(ctx context.Context) error {
 }
 
 const operationsLive = `WITH usage AS MATERIALIZED(SELECT * FROM operations_usage),
+ open_events AS (SELECT i.operation,i.opened_at FROM certificate_incidents i
+ JOIN operations_certificates c ON c.id=i.certificate_id WHERE i.operation IN ('renew','deploy','verification')),
  expiring AS (SELECT c.owner_id,
  CASE WHEN NOT c.valid THEN 'invalid' WHEN NOT c.renew THEN 'unscheduled'
  WHEN EXISTS(SELECT FROM certificate_incidents i WHERE i.certificate_id=c.id AND i.operation='renew') THEN 'unresolved' END AS reason
@@ -155,45 +162,56 @@ SELECT now(), count(*),count(*) FILTER(WHERE u.last_login_at>=now()-interval '30
  (SELECT count(*) FROM risk),(SELECT count(DISTINCT owner_id) FROM risk),
  (SELECT count(*) FROM risk WHERE reason='invalid'),(SELECT count(*) FROM risk WHERE reason='unscheduled'),
  (SELECT count(*) FROM risk WHERE reason='unresolved'),
- (SELECT count(*) FROM certificate_incidents i JOIN operations_certificates c ON c.id=i.certificate_id WHERE i.operation='deploy'),
+ (SELECT count(*) FROM open_events WHERE operation='deploy'),
+ (SELECT count(*) FROM open_events),
+ (SELECT floor(extract(epoch FROM now()-min(opened_at))/60)::bigint FROM open_events),
  (SELECT min(day)::text FROM operations_closed_days)
 FROM operations_accounts u LEFT JOIN usage x ON x.owner_id=u.id`
 
 const operationsPeriod = `WITH renewals AS MATERIALIZED (
- SELECT v.id,v.created_at,v.certificate_id,u.id AS owner_id,r.certificate_version_id AS prior
+ SELECT v.id,v.created_at,v.certificate_id,u.id AS owner_id,r.certificate_version_id AS prior,r.trigger_type
  FROM certificate_versions v JOIN certificates c ON c.id=v.certificate_id
  JOIN operations_accounts u ON u.id=c.owner_user_id
  JOIN workflow_executions e ON e.id=v.issued_by_execution_id AND e.kind='renew' AND e.status='succeeded'
  JOIN jobs j ON j.id=e.job_id AND j.kind='renew'
  JOIN automation_runs r ON r.id=j.automation_run_id AND r.certificate_id=v.certificate_id
  WHERE v.created_at>=$1::timestamptz-interval '91 days' AND v.created_at<$2
- AND r.trigger_type='scheduler' AND v.created_at BETWEEN v.not_before AND v.not_after
+ AND r.trigger_type IN ('manual','scheduler') AND v.created_at BETWEEN v.not_before AND v.not_after
 ), due AS (
  SELECT d.* FROM operations_due d JOIN operations_accounts a ON a.id=d.owner_id
  WHERE due_at>=$1 AND due_at<$2
 )
 SELECT (SELECT count(*) FROM operations_accounts WHERE created_at>=$1 AND created_at<$2),
- (SELECT count(*) FROM renewals WHERE created_at>=$1),
- (SELECT count(DISTINCT owner_id) FROM renewals WHERE created_at>=$1),
- count(*),count(*) FILTER(WHERE EXISTS(SELECT FROM renewals r WHERE r.prior=d.version_id
- AND r.certificate_id=d.certificate_id AND r.created_at BETWEEN d.observed_at AND d.due_at))
- FROM due d`
+ (SELECT count(*) FROM renewals WHERE created_at>=$1 AND trigger_type='scheduler'),
+ (SELECT count(DISTINCT owner_id) FROM renewals WHERE created_at>=$1 AND trigger_type='scheduler'),
+ count(*), count(*) FILTER(WHERE first_success.trigger_type='scheduler'),
+ count(*) FILTER(WHERE first_success.trigger_type='manual')
+ FROM due d LEFT JOIN LATERAL (
+ SELECT r.trigger_type FROM renewals r WHERE r.prior=d.version_id AND r.certificate_id=d.certificate_id
+ AND r.created_at BETWEEN d.observed_at AND d.due_at
+ ORDER BY r.created_at,r.trigger_type DESC LIMIT 1
+ ) first_success ON true`
 
 // Compare equally long issuance periods. Only closed 24h windows
 // contribute to either rate, even if a newer version already succeeded.
 const operationsDelivery = `WITH samples AS (
  SELECT product,version_id,issued_at >= $1 AS current_period,
+ delivered_at IS NULL AND detached_at IS NOT NULL AS detached,
+ delivered_at IS NULL AND detached_at IS NULL AND paused_at IS NOT NULL AS paused,
  issued_at + interval '24 hours' <= now() AS mature,
  coalesce(delivered_at <= issued_at + interval '24 hours', false) AS timely, delivered_at>issued_at+interval '24 hours' AS late,manual
  FROM operations_delivery d JOIN operations_accounts a ON a.id=d.owner_id
  WHERE issued_at >= $1::timestamptz-($2::timestamptz-$1::timestamptz) AND issued_at < $2
 ), versions AS (
  SELECT coalesce(product,'all') AS product,version_id,current_period,mature,
+ count(*) FILTER(WHERE paused) AS paused,count(*) FILTER(WHERE detached) AS detached,
  count(*) AS targets,count(*) FILTER(WHERE timely AND NOT manual) AS automatic,
  count(*) FILTER(WHERE timely AND manual) AS assisted, count(*) FILTER(WHERE late) AS late
  FROM samples GROUP BY GROUPING SETS ((product,version_id,current_period,mature),(version_id,current_period,mature))
 )
-SELECT coalesce(sum(late) FILTER(WHERE current_period AND mature),0), product,
+SELECT coalesce(sum(paused) FILTER(WHERE current_period AND mature),0),
+ coalesce(sum(detached) FILTER(WHERE current_period AND mature),0),
+ coalesce(sum(late) FILTER(WHERE current_period AND mature),0), product,
  coalesce(sum(targets) FILTER(WHERE current_period AND mature),0),
  coalesce(sum(automatic) FILTER(WHERE current_period AND mature),0),
  coalesce(sum(assisted) FILTER(WHERE current_period AND mature),0),
@@ -207,7 +225,7 @@ SELECT coalesce(sum(late) FILTER(WHERE current_period AND mature),0), product,
 func (s *Store) AdminOperations(ctx context.Context, period string) (Operations, error) {
 	var out Operations
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, operationsLive).Scan(&out.AsOf, &out.Enabled, &out.LoggedIn, &out.Excluded, &out.Managed, &out.RenewalOnly, &out.Sites, &out.Unmapped, &out.Targets, &out.Urgent, &out.AtRisk, &out.Invalid, &out.Unscheduled, &out.Unresolved, &out.Incidents, &out.FirstDay); err != nil {
+		if err := tx.QueryRow(ctx, operationsLive).Scan(&out.AsOf, &out.Enabled, &out.LoggedIn, &out.Excluded, &out.Managed, &out.RenewalOnly, &out.Sites, &out.Unmapped, &out.Targets, &out.Urgent, &out.AtRisk, &out.Invalid, &out.Unscheduled, &out.Unresolved, &out.Incidents, &out.OpenIncidents, &out.OldestIncidentMinutes, &out.FirstDay); err != nil {
 			return err
 		}
 		zone := time.FixedZone("CST", 8*3600)
@@ -225,7 +243,7 @@ func (s *Store) AdminOperations(ctx context.Context, period string) (Operations,
 			start = end.AddDate(0, -1, 0)
 		}
 		out.Start, out.End = start.Format(time.DateOnly), end.AddDate(0, 0, -1).Format(time.DateOnly)
-		if err := tx.QueryRow(ctx, operationsPeriod, start, end).Scan(&out.Registered, &out.Renewed, &out.Owners, &out.Due, &out.OnTime); err != nil {
+		if err := tx.QueryRow(ctx, operationsPeriod, start, end).Scan(&out.Registered, &out.Renewed, &out.Owners, &out.Due, &out.OnTime, &out.ManualRenewals); err != nil {
 			return err
 		}
 		rows, err := tx.Query(ctx, operationsDelivery, start, end)

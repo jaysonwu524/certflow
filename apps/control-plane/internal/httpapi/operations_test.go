@@ -56,7 +56,7 @@ func TestAdminOperations(t *testing.T) {
 	sql(`INSERT INTO edge_plans(owner_id,certificate_id,version_id,credential_id,credential_version,account,product,hostname,follow,baseline,state)
  SELECT $1,$2,$3,id,current_version_id,'test',p,'app.example.org',true,'{}','active'
  FROM cloud_credentials CROSS JOIN unnest(ARRAY['cdn','dcdn']) p WHERE id=$4`, f.user, cert, version, f.cloud)
-	sql("INSERT INTO certificate_incidents(certificate_id,operation) VALUES($1,'renew')", cert)
+	sql("INSERT INTO certificate_incidents(certificate_id,operation,opened_at) VALUES($1,'renew',now()-interval '49 hours 3 minutes')", cert)
 	check(f.db.SampleOperations(ctx))
 	check(f.db.SampleOperations(ctx))
 	var rows int
@@ -67,6 +67,9 @@ func TestAdminOperations(t *testing.T) {
 	sql(`INSERT INTO operations_days(day,sampled_at)
  SELECT d,(d+time '23:57') AT TIME ZONE 'Asia/Shanghai' FROM (SELECT (now() AT TIME ZONE 'Asia/Shanghai')::date-1 AS d) x`)
 	out := report("7", 200)
+	if out.OldestIncidentMinutes == nil || *out.OldestIncidentMinutes != 2943 || out.OpenIncidents != 1 {
+		t.Fatal("wrong incident age")
+	}
 	if out.Enabled != 1 || out.Excluded != 1 || out.Managed != 1 || out.LoggedIn != 0 || out.Sites != 1 || out.Targets != 2 || out.AtRisk != 1 || out.Urgent != 1 || out.Unresolved != 1 || len(out.Products) != 2 || out.Days[7].Managed == nil || *out.Days[7].Managed != 0 || out.FirstDay == nil {
 		t.Fatalf("wrong totals %+v", out)
 	}
@@ -102,8 +105,13 @@ func TestAdminOperations(t *testing.T) {
 	if r := report("7", 200); r.Renewed != 1 || r.Owners != 1 || r.Due != 2 || r.OnTime != 1 {
 		t.Fatalf("renewal attribution %+v", r)
 	}
+	sql(`UPDATE certificate_versions v SET created_at=created_at-interval '1 hour'
+ WHERE EXISTS(SELECT FROM workflow_executions e WHERE e.id=v.issued_by_execution_id AND e.trigger_type='manual')`)
+	if r := report("7", 200); r.OnTime != 0 || r.ManualRenewals != 1 || r.Due != 2 {
+		t.Fatalf("manual recovery counted twice %+v", r)
+	}
 	sql("UPDATE operations_due SET due_at=now()-interval '3 days'")
-	if r := report("7", 200); r.OnTime != 0 {
+	if r := report("7", 200); r.OnTime != 0 || r.ManualRenewals != 0 {
 		t.Fatal("late renewal counted as on time")
 	}
 	// Same version on two targets, one exactly at the deadline and one
@@ -126,7 +134,7 @@ func TestAdminOperations(t *testing.T) {
 		t.Fatalf("immature sample %+v", r.Delivery)
 	}
 	sql("INSERT INTO operations_exclusions(owner_id) VALUES($1)", f.user)
-	if r := report("month", 200); r.Enabled != 0 || r.Excluded != 2 || len(r.Delivery) != 0 {
+	if r := report("month", 200); r.OldestIncidentMinutes != nil || r.Enabled != 0 || r.Excluded != 2 || len(r.Delivery) != 0 {
 		t.Fatal("excluded user counted")
 	}
 	sql("UPDATE users SET role='user' WHERE id=$1", admin.ID)

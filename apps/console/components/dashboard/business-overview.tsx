@@ -20,6 +20,8 @@ const Trend = dynamic(
   { ssr: false, loading: () => <Spinner /> },
 );
 type Delivery = {
+  paused: number;
+  detached: number;
   product: string;
   mature: number;
   automatic: number;
@@ -31,34 +33,38 @@ type Delivery = {
   previous: number;
   previousAutomatic: number;
 };
-type Report = EconomicsReport & AssessmentReport & {
-  delivery: Delivery[];
-  asOf: string;
-  start: string;
-  end: string;
-  firstDay: string | null;
-  enabled: number;
-  loggedIn: number;
-  excluded: number;
-  managed: number;
-  renewalOnly: number;
-  sites: number;
-  unmapped: number;
-  targets: number;
-  urgent: number;
-  invalid: number;
-  unscheduled: number;
-  unresolved: number;
-  atRisk: number;
-  incidents: number;
-  registered: number;
-  renewed: number;
-  owners: number;
-  due: number;
-  onTime: number;
-  products: { product: string; targets: number; aligned: number }[];
-  days: { day: string; managed: number | null; sites: number | null; targets: number | null }[];
-};
+type Report = EconomicsReport &
+  AssessmentReport & {
+    delivery: Delivery[];
+    asOf: string;
+    start: string;
+    end: string;
+    firstDay: string | null;
+    enabled: number;
+    loggedIn: number;
+    excluded: number;
+    managed: number;
+    renewalOnly: number;
+    sites: number;
+    unmapped: number;
+    targets: number;
+    urgent: number;
+    invalid: number;
+    unscheduled: number;
+    unresolved: number;
+    atRisk: number;
+    incidents: number;
+    openIncidents: number;
+    oldestIncidentMinutes: number | null;
+    manualRenewals: number;
+    registered: number;
+    renewed: number;
+    owners: number;
+    due: number;
+    onTime: number;
+    products: { product: string; targets: number; aligned: number }[];
+    days: { day: string; managed: number | null; sites: number | null; targets: number | null }[];
+  };
 
 export function BusinessOverview() {
   const zh = useLocale().locale === "zh-CN";
@@ -146,6 +152,21 @@ function Summary({ report: r }: { report: Report }) {
   const delta = first != null && last != null ? last - first : null;
   const count = (value: number) => value.toLocaleString(locale);
   const plural = (n: number, noun: string) => count(n) + " " + noun + (n === 1 ? "" : "s");
+  const minutes = r.oldestIncidentMinutes;
+  const age =
+    minutes == null
+      ? null
+      : minutes < 60
+        ? zh
+          ? minutes + " 分钟"
+          : minutes + " min"
+        : minutes < 1440
+          ? zh
+            ? Math.floor(minutes / 60) + " 小时 " + (minutes % 60) + " 分钟"
+            : Math.floor(minutes / 60) + " h " + (minutes % 60) + " min"
+          : zh
+            ? Math.floor(minutes / 1440) + " 天 " + Math.floor((minutes % 1440) / 60) + " 小时"
+            : Math.floor(minutes / 1440) + " d " + Math.floor((minutes % 1440) / 60) + " h";
   const aligned = r.products.reduce((n, p) => n + p.aligned, 0);
   const percent = (a: number, b: number) =>
     b ? (a / b).toLocaleString(locale, { style: "percent", maximumFractionDigits: 1 }) : "—";
@@ -194,7 +215,7 @@ function Summary({ report: r }: { report: Report }) {
         </div>
       </Card>
       <div className="flow-heading">
-        <Chip color={r.urgent + r.incidents ? "warning" : "success"} variant="soft">
+        <Chip color={r.urgent + r.openIncidents ? "warning" : "success"} variant="soft">
           {zh ? "当前风险" : "Current risks"}
         </Chip>
         <div className="flex-1 min-w-40 text-sm">
@@ -208,6 +229,16 @@ function Summary({ report: r }: { report: Report }) {
               {plural(r.urgent, "certificate")} at risk within 7 days across {plural(r.atRisk, "account")} ·{" "}
               {plural(r.incidents, "ALB deployment incident")}
             </>
+          )}
+          {age != null && (
+            <small>
+              {zh
+                ? "续期、ALB 部署与网站验证共 " + r.openIncidents + " 项异常未恢复，最长已持续 " + age + "。"
+                : "Open renewal, ALB and verification incidents · " +
+                  r.openIncidents +
+                  " · Longest open " +
+                  age}
+            </small>
           )}
         </div>
         <Link href="/workspace/activity">
@@ -302,9 +333,11 @@ function Summary({ report: r }: { report: Report }) {
             [zh ? "新增启用账号" : "New enabled accounts", r.registered],
             [zh ? "完成自动续期的账号" : "Accounts with automatic renewals", r.owners],
             [zh ? "自动签出的新版本" : "Auto-renewed versions", r.renewed],
+            [zh ? "自动按期续期" : "Automatic on time", r.due ? r.onTime + " / " + r.due : "—"],
+            [zh ? "人工触发按期续期" : "Manual on time", r.due ? r.manualRenewals + " / " + r.due : "—"],
             [
-              zh ? "已观测轮次按期完成" : "On time among observed cycles",
-              r.due ? r.onTime + " / " + r.due : "—",
+              zh ? "未观测到按期续期" : "No on-time renewal recorded",
+              r.due ? r.due - r.onTime - r.manualRenewals : "—",
             ],
           ].map(([k, v]) => (
             <div key={k} className="flow-row">
@@ -314,8 +347,8 @@ function Summary({ report: r }: { report: Report }) {
           ))}
           <small>
             {zh
-              ? "按期完成仅统计已观测到续期窗口、原证书在所选周期到期的轮次。没有样本时显示横线。"
-              : "On-time counts cover observed renewal windows with original expiry during this period. A dash means no sample."}
+              ? "按原证书到期日统计已观测轮次，以首次成功续期的任务来源归类。无记录时显示横线。"
+              : "Observed cycles are grouped by original expiry and the first successful renewal trigger. A dash means no sample."}
           </small>
         </Card>
       </div>
@@ -432,9 +465,16 @@ function DeliveryQuality({ rows, start, end }: { rows: Delivery[]; start: string
             {[
               [zh ? "24 小时内人工同步" : "Manually synced within 24 hours", current.manual],
               [zh ? "超过 24 小时才完成" : "Completed after 24 hours", current.late],
+              [zh ? "签出后曾暂停，尚无回执" : "Paused after issuance, no receipt", current.paused],
+              [zh ? "签出后解绑或停止，尚无回执" : "Detached or stopped, no receipt", current.detached],
               [
-                zh ? "仍缺少成功回执" : "No success receipt",
-                current.mature - current.automatic - current.manual - current.late,
+                zh ? "其他缺少成功回执的目标" : "Other missing receipts",
+                current.mature -
+                  current.automatic -
+                  current.manual -
+                  current.late -
+                  current.paused -
+                  current.detached,
               ],
             ].map(([name, n]) => (
               <div key={name} className="flow-row">
@@ -445,8 +485,8 @@ function DeliveryQuality({ rows, start, end }: { rows: Delivery[]; start: string
           </Expandable>
           <small>
             {zh
-              ? "只计入签出时已启用的自动目标。满 24 小时后纳入成功率。回执反映平台交付结果，公网生效请查看网站验证。"
-              : "Counts automatic targets at issuance after a full 24 hours. Receipts reflect platform delivery. Check public TLS separately."}
+              ? "只计入签出时已启用的自动目标。满 24 小时后纳入成功率。暂停或解绑仍计入总数，收到回执后按实际交付时间归类。回执反映平台交付结果，公网生效请查看网站验证。"
+              : "Counts automatic targets at issuance after a full 24 hours. Paused and detached targets stay in the total. A receipt takes precedence. Check public TLS separately."}
           </small>
         </>
       ) : (
