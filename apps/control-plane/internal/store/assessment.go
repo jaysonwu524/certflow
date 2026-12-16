@@ -8,14 +8,25 @@ import (
 )
 
 type Activation struct {
-	Pending     int      `json:"pending"`
-	Unknown     int      `json:"unknown"`
-	Eligible    int      `json:"eligible"`
-	Issued      int      `json:"issued"`
-	Delivered   int      `json:"delivered"`
-	Verified    int      `json:"verified"`
-	RenewalOnly int      `json:"renewalOnly"`
-	MedianHours *float64 `json:"medianHours"`
+	Entries        []ActivationEntry `json:"entries"`
+	EntryStartedAt time.Time         `json:"entryStartedAt"`
+	Pending        int               `json:"pending"`
+	Unknown        int               `json:"unknown"`
+	Eligible       int               `json:"eligible"`
+	Issued         int               `json:"issued"`
+	Delivered      int               `json:"delivered"`
+	Verified       int               `json:"verified"`
+	RenewalOnly    int               `json:"renewalOnly"`
+	MedianHours    *float64          `json:"medianHours"`
+}
+
+type ActivationEntry struct {
+	Entry       string `json:"entry"`
+	Eligible    int    `json:"eligible"`
+	Issued      int    `json:"issued"`
+	Delivered   int    `json:"delivered"`
+	Verified    int    `json:"verified"`
+	RenewalOnly int    `json:"renewalOnly"`
 }
 
 type PilotReview struct {
@@ -47,8 +58,12 @@ type Allowance struct {
 // deployment to its own issued version, even for multi-certificate accounts.
 const activationSQL = `WITH registrations AS (
  SELECT a.id,a.created_at,a.created_at+interval '168 hours' AS deadline,
- a.created_at>=s.started_at AS covered
+ a.created_at>=s.started_at AS covered,
+ CASE WHEN a.created_at<s.entry_started_at THEN 'history'
+ ELSE coalesce(e.entry,'unrecorded') END AS entry
  FROM operations_accounts a CROSS JOIN operations_activation_start s
+ LEFT JOIN operations_first_entry e ON e.owner_id=a.id
+ AND e.entered_at BETWEEN a.created_at AND a.created_at+interval '168 hours'
  WHERE a.created_at>=$1 AND a.created_at<$2
 ), milestones AS (
  SELECT a.*,m.issued,m.delivered,m.verified,o.first_seen
@@ -63,12 +78,15 @@ const activationSQL = `WITH registrations AS (
  WHERE c.owner_user_id=a.id AND v.created_at BETWEEN a.created_at AND a.deadline
  ) m ON true
 )
-SELECT count(*) FILTER(WHERE deadline>now()), count(*) FILTER(WHERE deadline<=now() AND NOT covered),
+SELECT coalesce(entry,'all'),count(*) FILTER(WHERE deadline>now()), count(*) FILTER(WHERE deadline<=now() AND NOT covered),
  count(*) FILTER(WHERE ready),count(issued) FILTER(WHERE ready),count(delivered) FILTER(WHERE ready),
  count(verified) FILTER(WHERE ready),
  count(*) FILTER(WHERE ready AND issued IS NOT NULL AND delivered IS NULL AND first_seen BETWEEN issued AND deadline),
  percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM delivered-created_at)/3600) FILTER(WHERE ready)
- FROM (SELECT *,covered AND deadline<=now() AS ready FROM milestones) x`
+ FROM (SELECT *,covered AND deadline<=now() AS ready FROM milestones) x
+ GROUP BY GROUPING SETS ((),(entry))
+ HAVING grouping(entry)=1 OR bool_or(ready)
+ ORDER BY 1`
 
 // Seven distinct days above the allowance. Absent days are zero usage
 // only after confirming that the entire month's closing samples exist.
@@ -134,7 +152,30 @@ func loadAssessment(ctx context.Context, tx pgx.Tx, out *Operations, start, end 
 		return err
 	}
 	a := &out.Activation
-	if err := tx.QueryRow(ctx, activationSQL, start, end).Scan(&a.Pending, &a.Unknown, &a.Eligible, &a.Issued, &a.Delivered, &a.Verified, &a.RenewalOnly, &a.MedianHours); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT entry_started_at FROM operations_activation_start").Scan(&a.EntryStartedAt); err != nil {
+		return err
+	}
+	rows, err := tx.Query(ctx, activationSQL, start, end)
+	if err != nil {
+		return err
+	}
+	a.Entries = []ActivationEntry{}
+	defer rows.Close()
+	for rows.Next() {
+		var row ActivationEntry
+		var pending, unknown int
+		var median *float64
+		if err := rows.Scan(&row.Entry, &pending, &unknown, &row.Eligible, &row.Issued, &row.Delivered, &row.Verified, &row.RenewalOnly, &median); err != nil {
+			return err
+		}
+		if row.Entry == "all" {
+			a.Pending, a.Unknown, a.MedianHours = pending, unknown, median
+			a.Eligible, a.Issued, a.Delivered, a.Verified, a.RenewalOnly = row.Eligible, row.Issued, row.Delivered, row.Verified, row.RenewalOnly
+		} else {
+			a.Entries = append(a.Entries, row)
+		}
+	}
+	if err := rows.Err(); err != nil {
 		return err
 	}
 	return loadAllowances(ctx, tx, out)

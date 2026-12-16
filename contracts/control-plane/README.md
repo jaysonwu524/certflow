@@ -44,6 +44,9 @@
 
 - `activation` 按所选周期内注册且当前启用的普通账号去重，使用注册后 168 小时的完整观察窗。未到期列入 `pending`，采集启用前注册且已到期的列入 `unknown`，其余计入 `eligible`。各阶段均以 eligible 为分母。
 - `issued` 统计成功签发，`delivered` 统计对应签出版本的自动部署成功回执，`verified` 需要同一目标、同一版本在交付后有公网验证通过记录。`medianHours` 是注册到首次自动部署的中位小时数，缺样为 null。`renewalOnly` 为已签出且观察到仅续期、窗内无成功自动部署的账号。缺少验证证据不能推断公网失败。
+- 迁移 046 开始采集首次接入方式。`activation.entryStartedAt` 为采集起点，`entries` 按首个动作对 `eligible` 互斥分组，只列有样本的组。每组返回 `entry`、`eligible`、`issued`、`delivered`、`verified`、`renewalOnly`。以组内账号数为分母，后续阶段统计同一账号在注册后 168 小时内的行为，不要求由首次动作直接触发。仅续期是行为结果，可以出现在任意组。总体中位耗时只在未筛选时显示。
+- `application` 为新建证书。`observe` 为确认 ALB 或 1Panel 仅观察计划。`takeover` 为确认 ALB 接管（含等待窗口和复用），或确认 1Panel 手动或跟随计划。按事务开始时间取最早记录，同一接管事务生成的证书归入接管。预览、清单、只读检查不计入。后续暂停、删除计划不改变首次来源。复用证书和观察不要求新签发，未签出不表示流失。
+- `history` 为已具备总体漏斗数据但在来源采集前注册的账号。`unrecorded` 为采集开始后注册但窗内没有上述记录的账号，可能包括未操作、其他操作或采集遗漏。历史来源不从当前绑定推算。采集失败写入数据库警告，统计响应不返回账号、证书或计划标识。
 - `allowances` 固定取上个北京时间自然月。快照未覆盖全月返回 null，无托管账号返回空数组。按网站和目标分别统计 1、3、5 三种免费额度。月内有托管记录的账号计入 `accounts`，超过额度满 7 天计入 `candidates`，只超 1 至 6 天列为 `transient`。此前有托管记录的候选计入 `established`，有未映射目标的账号计入 `unmapped`。
 - 试算在浏览器内完成。附加包按全体月内托管账号估算。预计付费账号等于候选数乘以转化率，月余额等于预计人数乘以单价扣除增量成本后的净贡献再减去月成本。缺成本不推算余额和盈亏平衡。试算参数不持久化，不生成订单或任务。
 
@@ -66,6 +69,10 @@ POST 追加上个北京时间自然月的复盘。传入 `month`、该月最新 
 ### PUT /api/v1/admin/operations/cost
 
 管理员按月整体替换本实例承担的服务成本。请求包含 `month`（YYYY-MM，仅上个自然月）、`revision`（初次填 0，此后使用最近读到的版本）、`fixed`、`variable`、`minutes` 和 `hourly`。费用与时薪用人民币分，支持时长用分钟。未知值填 null，缺省字段也会清空。数值必须为非负整数。固定和变动费用各不超过 1000 亿分，时薪不超过 1 亿分，工时不超过 100 万分钟。
+
+迁移 046 支持可选对象 `sources`。其中 `fixed` 和 `variable` 可填 `bill` 表示管理员已核对平台账单，`minutes` 可填 `timesheet` 表示核对过工时，`hourly` 可填 `rate` 表示核对过人工单价。每项也可用 `estimate` 表示估算，空字符串或缺省表示待核对。没有数值时不能标记来源，0 有效。整体提交时未传来源会清空旧标记。控制台修改数值时会重置对应标记。
+
+来源由管理员填报，不上传账单或员工资料。已录入的估算和未核对数值仍计入试算，来源覆盖与金额完整度分开显示。历史复盘保留保存时的来源，旧记录默认待核对。
 
 成功返回 204，重新读取看板获取新版本。非管理员返回 403，并发修改冲突返回 409，月份或数值越界返回 422。该接口只保存成本记录，不创建订单或改变账号权益。
 
@@ -102,7 +109,7 @@ GET /api/v1/workspace/monitor returns up to 100 incidents, open first. Filters i
 
 POST /api/v1/certificates/{certificateID}/checks accepts `targetId` and an optional `mode`. The owner can opt in with `direct`, `independent` or `unknown`. Omit mode to repeat a configured check. Use `off` to remove the plan. A 204 response acknowledges the request. It does not attest that the site passed. Unsupported, unbound, paused or uncovered sites cannot be manually queued.
 
-GET /api/v1/workspace includes a nullable site `check` with mode, pending flag, checked/next times, expiry flag and the latest matching report. The report separates observed binding, ALB origin and public HTTPS. Address counts describe the current DNS sample. The first 32 unique addresses are eligible for verification. Only the managed fingerprint counts towards matched. An independently valid leaf is not a match. Once enabled, checks run after deployments and every six hours, with additional checks during propagation. A check cannot invoke a deployment or change a listener. Existing scheduled deployments retain their own behavior.
+GET /api/v1/workspace includes a nullable site `check` with mode, pending flag, checked/next times, expiry flag and the latest matching report. The report separates observed binding, ALB origin and public HTTPS. A missing, empty or ambiguous default certificate ID leaves the binding unavailable. TLS results are still reported independently. Address counts describe the current DNS sample. The first 32 unique addresses are eligible for verification. Only the managed fingerprint counts towards matched. An independently valid leaf is not a match. Once enabled, checks run after deployments and every six hours, with additional checks during propagation. A check cannot invoke a deployment or change a listener. Existing scheduled deployments retain their own behavior.
 
 ### Existing ALB certificates
 
@@ -148,6 +155,7 @@ POST /api/v1/panels accepts `action` set to `create`, `name`, an HTTPS `origin` 
 POST /api/v1/panels/{id} requires the latest `revision` and one action.
 
 - `refresh` reads websites, certificate metadata and site domains. On failure it advances the revision and records the failed step and attempt time, retaining the last complete snapshot and its timestamp. A failed remote read uses `step@node` in `failedStep`. A missing remote master reference field also fails the read. Reload the list after an error. A complete refresh or key rotation is required before preview, confirmation, handoff or delivery can proceed.
+- `preflight` takes a local `siteId` and uses only the stored connection. A current, complete inventory is required. It re-reads all configured nodes and compares the selected site, shared bindings and source with that revision, then checks the local panel version and applicable HTTPS settings. It does not update inventory, create a plan, probe TLS or enable writes. A changed scope or revision returns 409. An incomplete live inventory returns 422. The uncached 200 response contains only `siteId`, `revision`, `checked`, `panelVersion` (or `unknown`), `supportedVersion` and `issue`. The latter reports the first blocker (`unknown`, `version`, `site`, `source`, `external` or `https`). An empty issue means configuration compatibility only. Check shared consumers, auto-renewal and domain warnings in the same inventory revision.
 - `rotate` requires a replacement `apiKey`. Only a successful read replaces the stored key and snapshot. The origin is immutable.
 - `remove` deletes the local connection and inventory and returns 204. No panel resources are changed.
 

@@ -25,6 +25,7 @@ import { apiRequest } from "@/lib/api-client";
 import { ApiError } from "@/lib/api-error";
 import { formatDate, formatDateTime } from "@/lib/presentation";
 import Link from "@/components/ui/app-link";
+import { SitePreflight } from "./site-preflight";
 import type { Certificate, Panel } from "@/lib/panel";
 
 type Action = "create" | "rotate" | "remove" | "refresh";
@@ -237,7 +238,7 @@ export default function Servers() {
               </Button>
             </div>
           </Card>
-          <Inventory key={panel.id} panel={panel} />
+          <Inventory key={panel.id} panel={panel} disabled={busy || isError || !!panel.failedStep} />
         </>
       )}
       {dialog && (
@@ -355,7 +356,7 @@ export default function Servers() {
   );
 }
 
-function Inventory({ panel }: { panel: Panel }) {
+function Inventory({ panel, disabled }: { panel: Panel; disabled: boolean }) {
   const { locale } = useLocale();
   const zh = locale === "zh-CN";
   const [query, setQuery] = useState("");
@@ -534,9 +535,18 @@ function Inventory({ panel }: { panel: Panel }) {
                   )}
                 </div>
                 {!selected && (
-                  <Link href={"/workspace/panels?panel=" + panel.id + "&site=" + site.id}>
-                    {zh ? "查看接管计划" : "Review website plan"}
-                  </Link>
+                  <section className="flex flex-wrap items-center gap-3">
+                    <SitePreflight
+                      key={panel.revision}
+                      panel={panel}
+                      site={site}
+                      cert={cert}
+                      disabled={disabled}
+                    />
+                    <Link href={"/workspace/panels?panel=" + panel.id + "&site=" + site.id}>
+                      {zh ? "查看接管计划" : "Review website plan"}
+                    </Link>
+                  </section>
                 )}
               </article>
             );

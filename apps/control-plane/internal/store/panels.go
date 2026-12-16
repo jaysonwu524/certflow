@@ -84,3 +84,19 @@ func (s *Store) RemovePanel(ctx context.Context, id string, revision int64) (boo
 	})
 	return removed, err
 }
+
+// PanelScopeAt reads the exact inventory shown to the caller. An incomplete
+// refresh requires explicit recovery before checking compatibility.
+func (s *Store) PanelScopeAt(ctx context.Context, id string, revision, site int64) (PanelScope, error) {
+	var snap onepanel.Snapshot
+	err := s.pool.QueryRow(ctx, `SELECT snapshot FROM panel_connections
+ WHERE owner_id=$1 AND id=$2 AND revision=$3 AND failed_step=''`, actorID(ctx), id, revision).Scan(&snap)
+	if err != nil {
+		return PanelScope{}, err
+	}
+	scope := ScopeForSite(snap, site)
+	if scope.Site.ID == 0 {
+		return PanelScope{}, pgx.ErrNoRows
+	}
+	return scope, nil
+}

@@ -240,13 +240,19 @@ func TestOperationsEconomics(t *testing.T) {
 	body := map[string]any{"month": r.Cost.Month, "fixed": -1, "variable": 0, "minutes": 90}
 	save(body, 422)
 	body["fixed"] = 20000
+	body["sources"] = map[string]string{"hourly": "rate"}
+	save(body, 422)
+	body["sources"] = map[string]string{"variable": "timesheet"}
+	save(body, 422)
+	body["sources"] = map[string]string{"fixed": "estimate", "variable": "bill", "minutes": "timesheet"}
 	save(body, 204)
 	save(body, 409)
-	if report().Cost.Total != nil {
+	if saved := report().Cost; saved.Total != nil || saved.Sources.Fixed != "estimate" || saved.Sources.Variable != "bill" {
 		t.Fatal("missing rate treated as zero")
 	}
 	body["revision"] = 1
 	body["hourly"] = 4000
+	body["sources"] = map[string]string{"hourly": "rate"}
 	save(body, 204)
 	sql("DELETE FROM operations_daily")
 	sql("UPDATE operations_days SET sampled_at=(day+time '23:56') AT TIME ZONE 'Asia/Shanghai'")
@@ -255,7 +261,7 @@ func TestOperationsEconomics(t *testing.T) {
 	}
 	sql("INSERT INTO operations_daily SELECT day,gen_random_uuid(),1,1,0 FROM operations_days CROSS JOIN generate_series(1,2)")
 	cost := report().Cost
-	if cost.Total == nil || *cost.Total != 26000 || cost.PerAccount == nil || *cost.PerAccount != 13000 || cost.Covered != cost.Days {
+	if cost.Sources.Fixed != "" || cost.Sources.Hourly != "rate" || cost.Total == nil || *cost.Total != 26000 || cost.PerAccount == nil || *cost.PerAccount != 13000 || cost.Covered != cost.Days {
 		t.Fatalf("monthly amounts %+v", cost)
 	}
 	sql("DELETE FROM operations_days WHERE day=$1::text::date", cost.Month+"-01")
@@ -299,7 +305,7 @@ func TestOperationsAssessment(t *testing.T) {
  SELECT day,md5(n::text)::uuid,CASE WHEN n<=20 AND day<$1::text::date+7 THEN 4 WHEN n>20 AND day<$1::text::date+6 THEN 4 ELSE 1 END,6,0
  FROM operations_days CROSS JOIN generate_series(1,100) n WHERE day>=$1::text::date`, read().Cost.Month+"-01")
 	r := read()
-	if r.Activation.Verified != 1 || len(r.Allowances) != 6 || r.Allowances[1].Candidates != 20 || r.Allowances[1].Transient != 80 || r.Allowances[1].Previous != nil || r.Allowances[5].Candidates != 100 {
+	if len(r.Activation.Entries) != 1 || r.Activation.Entries[0].Entry != "history" || r.Activation.Entries[0].Verified != 1 || r.Activation.Verified != 1 || len(r.Allowances) != 6 || r.Allowances[1].Candidates != 20 || r.Allowances[1].Transient != 80 || r.Allowances[1].Previous != nil || r.Allowances[5].Candidates != 100 {
 		t.Fatalf("wrong cohorts %+v %+v", r.Activation, r.Allowances)
 	}
 
@@ -365,12 +371,59 @@ func TestMonthlyReview(t *testing.T) {
 	in.Revision = 1
 	in.Offer = "V2"
 	sql("INSERT INTO operations_costs(month,fixed,variable,minutes,hourly) VALUES($1::text::date,20000,0,0,0)", in.Month+"-01")
+	sql(`UPDATE operations_costs SET sources='{"fixed":"bill"}'`)
 	call("POST", in, 204)
+	sql(`UPDATE operations_costs SET sources='{}'`)
 	h := call("GET", nil, 200)
-	if len(h.Items) != 2 || h.Items[0].Input.Revision != 2 || h.Items[0].Cost.Total == nil || *h.Items[0].Cost.Total != 20000 || h.Items[1].Input.Offer != "V1" || h.Items[1].Cost.Total != nil || h.Items[1].Usage != nil {
+	if len(h.Items) != 2 || h.Items[0].Cost.Sources.Fixed != "bill" || h.Items[0].Input.Revision != 2 || h.Items[0].Cost.Total == nil || *h.Items[0].Cost.Total != 20000 || h.Items[1].Input.Offer != "V1" || h.Items[1].Cost.Total != nil || h.Items[1].Usage != nil {
 		t.Fatalf("snapshot changed %+v", h)
 	}
 	sql("UPDATE users SET role='user' WHERE id=$1", admin.ID)
 	call("GET", nil, 403)
 	call("POST", in, 403)
+}
+
+func TestFirstEntryAttribution(t *testing.T) {
+	f := newLifecycleFixture(t)
+	sql := func(q string, args ...any) { t.Helper(); _, err := f.conn.Exec(f.ctx, q, args...); f.check(err) }
+	sql("UPDATE operations_activation_start SET started_at=now()-interval '15 days',entry_started_at=now()-interval '12 days'")
+	// Submit an application, an immediate takeover creating its own certificate,
+	// and an observation whose plan is subsequently removed.
+	application, observer, empty, late := id.New(), id.New(), id.New(), id.New()
+	for _, u := range []string{application, observer, empty, late} {
+		sql("INSERT INTO users(id,email,password_hash,role) VALUES($1,$2,'unused','user')", u, u+"@example.test")
+	}
+	sql("UPDATE users SET created_at=now()-interval '10 days' WHERE id=$1", late)
+	const addCert = "INSERT INTO certificates(id,owner_user_id,name,key_algorithm,challenge_type,status) VALUES(gen_random_uuid(),$1,$2,'ecdsa_p256','dns_01','pending')"
+	sql(addCert, application, "fresh")
+	sql(addCert, late, "late")
+	plan := id.New()
+	sql("INSERT INTO takeover_plans(id,owner_id,credential_id,region,spec,digest,state) VALUES($1,$2,$3,'test','{}','test','preview')", plan, f.user, f.cloud)
+	sql("BEGIN")
+	sql(addCert, f.user, "takeover")
+	sql("UPDATE takeover_plans SET state='accepted' WHERE id=$1", plan)
+	sql("COMMIT")
+	panel := id.New()
+	sql("INSERT INTO panel_connections(id,owner_id,name,origin,key_ciphertext,snapshot) VALUES($1,$2,'mock','https://panel.example.test','test','{}')", panel, observer)
+	sql("INSERT INTO panel_plans(panel_id,origin,key_version,site_id,mode,scope) VALUES($1,'test',1,1,'observe','{}')", panel)
+	sql("UPDATE panel_plans SET state='observing'")
+	sql("DELETE FROM panel_connections WHERE id=$1", panel)
+	sql(addCert, observer, "after-observation")
+	sql("INSERT INTO panel_connections(id,owner_id,name,origin,key_ciphertext,snapshot) VALUES($1,$2,'mock','https://panel.example.test','test','{}')", panel, empty)
+	sql("INSERT INTO panel_plans(panel_id,origin,key_version,site_id,mode,scope) VALUES($1,'test',1,1,'observe','{}')", panel)
+	// Advance the simulated clock past seven days.
+	sql("UPDATE users SET created_at=now()-interval '10 days'")
+	sql("UPDATE operations_first_entry SET entered_at=now()-interval '9 days'")
+	r, err := f.db.AdminOperations(f.ctx, "30")
+	f.check(err)
+	want := map[string]int{"takeover": 1, "application": 1, "observe": 1, "unrecorded": 2}
+	for _, row := range r.Activation.Entries {
+		if row.Eligible != want[row.Entry] || row.Issued != 0 {
+			t.Fatalf("unexpected group %+v", row)
+		}
+		delete(want, row.Entry)
+	}
+	if len(want) != 0 || r.Activation.Eligible != 5 {
+		t.Fatalf("missing %v in %+v", want, r.Activation)
+	}
 }

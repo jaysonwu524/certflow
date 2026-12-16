@@ -8,15 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Read-only checks for 1Panel site compatibility and shared certificates before enabling delivery.
+- First-action filters for the seven-day activation funnel and per-item cost sources in monthly reviews.
 - Certificate workspace with guided issuance, site health, scoped retries, ALB takeover and activity history. Existing certificate and automation links remain available.
 - Delivery plans for Aliyun CDN, DCDN and OSS custom domains, a gated 1Panel workflow, chat notifications, an independent watchdog and read-only Linux agent checks.
 - Administrator reports for activation, retention, delivery quality, incidents and sampled managed account changes. Cost and pricing scenarios do not charge users.
 
 ### Fixed
+- Treat multiple or missing ALB defaults as unavailable binding evidence while keeping origin and public TLS results.
 - Replay queued events past the first 100 updates and reconnect slow consumers before the stream skips an event.
 
 ### Upgrade
-- Upgrade both services together from v1.1.2. Back up PostgreSQL and retain the encryption key before migrations 028–045. See the [upgrade and restore guide](docs/operations/upgrade-v2.md).
+- Upgrade both services together from v1.1.2. Back up PostgreSQL and retain the encryption key before migrations 028–046. The published v2.0.0-rc.1 images stop at 045. See the [upgrade and restore guide](docs/operations/upgrade-v2.md).
 
 ## [1.1.2] - 2026-12-15
 
