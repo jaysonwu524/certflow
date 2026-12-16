@@ -1,6 +1,7 @@
 "use client";
 
 import { Alert, Button, Card, Chip, EmptyState, ListBox, Spinner, Table } from "@heroui/react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
@@ -16,7 +17,20 @@ const Trend = dynamic(
   () => import("@/components/charts/admin-dashboard-charts").then((m) => m.ManagedTrend),
   { ssr: false, loading: () => <Spinner /> },
 );
+type Delivery = {
+  product: string;
+  mature: number;
+  automatic: number;
+  manual: number;
+  late: number;
+  pending: number;
+  versions: number;
+  complete: number;
+  previous: number;
+  previousAutomatic: number;
+};
 type Report = {
+  delivery: Delivery[];
   asOf: string;
   start: string;
   end: string;
@@ -30,6 +44,9 @@ type Report = {
   unmapped: number;
   targets: number;
   urgent: number;
+  invalid: number;
+  unscheduled: number;
+  unresolved: number;
   atRisk: number;
   incidents: number;
   registered: number;
@@ -195,6 +212,25 @@ function Summary({ report: r }: { report: Report }) {
           {zh ? "查看活动记录" : "View activity"} <ArrowUpRight size={16} />
         </Link>
       </div>
+      {r.urgent > 0 && (
+        <Expandable title={zh ? "查看续期受阻原因" : "Renewal risk breakdown"}>
+          {[
+            [zh ? "当前版本无效" : "Invalid current version", r.invalid],
+            [zh ? "未启用自动续期" : "Automatic renewal disabled", r.unscheduled],
+            [zh ? "续期异常未恢复" : "Open renewal incident", r.unresolved],
+          ].map(([label, value]) => (
+            <div key={label} className="flow-row">
+              <div>{label}</div>
+              <strong>{value}</strong>
+            </div>
+          ))}
+          <small>
+            {zh
+              ? "按以上顺序归类，每张证书只计一次。"
+              : "Each certificate is counted once, in the order shown."}
+          </small>
+        </Expandable>
+      )}
       <div className="health-grid">
         <Card className="flow-panel flow-stack content-start">
           <div className="flow-heading">
@@ -281,6 +317,7 @@ function Summary({ report: r }: { report: Report }) {
           </small>
         </Card>
       </div>
+      <DeliveryQuality rows={r.delivery} start={r.start} end={r.end} />
       <Card className="flow-panel">
         <div className="flow-heading">
           <h2>{zh ? "各产品同步情况" : "Delivery by product"}</h2>
@@ -310,5 +347,110 @@ function Summary({ report: r }: { report: Report }) {
         </Expandable>
       </Card>
     </>
+  );
+}
+
+function DeliveryQuality({ rows, start, end }: { rows: Delivery[]; start: string; end: string }) {
+  const { locale } = useLocale();
+  const zh = locale === "zh-CN";
+  const [product, setProduct] = useState("all");
+  const current = rows.find((row) => row.product === product) ?? rows[0];
+  const label = (key: string) =>
+    key === "all" ? (zh ? "全部产品" : "All products") : key === "1panel" ? "1Panel" : key.toUpperCase();
+  const rate = (value: number, total: number) =>
+    total ? (value / total).toLocaleString(locale, { style: "percent", maximumFractionDigits: 1 }) : "—";
+  const delta =
+    current?.mature && current.previous
+      ? (
+          (current.automatic / current.mature - current.previousAutomatic / current.previous) *
+          100
+        ).toLocaleString(locale, { maximumFractionDigits: 1, signDisplay: "exceptZero" })
+      : null;
+  return (
+    <Card className="flow-panel flow-stack">
+      <div className="flow-heading">
+        <div>
+          <h2>{zh ? "24 小时交付质量" : "Delivery within 24 hours"}</h2>
+          <small>
+            {start} — {end} · {zh ? "按签出日期统计" : "By issue date"}
+          </small>
+        </div>
+        {current && (
+          <div className="min-w-36">
+            <SelectField
+              aria-label={zh ? "交付产品" : "Delivery product"}
+              value={current.product}
+              onChange={setProduct}
+            >
+              {rows.map((row) => (
+                <ListBox.Item key={row.product} id={row.product} textValue={label(row.product)}>
+                  {label(row.product)}
+                  <ListBox.ItemIndicator />
+                </ListBox.Item>
+              ))}
+            </SelectField>
+          </div>
+        )}
+      </div>
+      {current ? (
+        <>
+          <div className="health-stats">
+            <div className="grid content-start gap-2">
+              <small>{zh ? "自动交付率" : "Automatic delivery"}</small>
+              <strong>{rate(current.automatic, current.mature)}</strong>
+              <small>
+                {current.automatic} / {current.mature} {zh ? "个目标" : "targets"}
+              </small>
+            </div>
+            <div className="grid content-start gap-2">
+              <small>{zh ? "较上期（百分点）" : "Change (pp)"}</small>
+              <strong>{delta ?? "—"}</strong>
+              <small>
+                {zh ? "上期 " : "Prior "}
+                {current.previousAutomatic} / {current.previous}
+              </small>
+            </div>
+            <div className="grid content-start gap-2">
+              <small>{zh ? "全部目标自动完成" : "All targets automatic"}</small>
+              <strong>
+                {current.complete} / {current.versions}
+              </strong>
+              <small>{zh ? "证书版本" : "Certificate versions"}</small>
+            </div>
+            <div className="grid content-start gap-2">
+              <small>{zh ? "观察中" : "Still observing"}</small>
+              <strong>{current.pending}</strong>
+              <small>{zh ? "签出未满 24 小时" : "Under 24 hours old"}</small>
+            </div>
+          </div>
+          <Expandable title={zh ? "查看交付异常明细" : "Delivery exceptions"}>
+            {[
+              [zh ? "24 小时内人工同步" : "Manually synced within 24 hours", current.manual],
+              [zh ? "超过 24 小时才完成" : "Completed after 24 hours", current.late],
+              [
+                zh ? "仍缺少成功回执" : "No success receipt",
+                current.mature - current.automatic - current.manual - current.late,
+              ],
+            ].map(([name, n]) => (
+              <div key={name} className="flow-row">
+                <div>{name}</div>
+                <strong>{n}</strong>
+              </div>
+            ))}
+          </Expandable>
+          <small>
+            {zh
+              ? "只计入签出时已启用的自动目标。满 24 小时后纳入成功率。回执反映平台交付结果，公网生效请查看网站验证。"
+              : "Counts automatic targets at issuance after a full 24 hours. Receipts reflect platform delivery. Check public TLS separately."}
+          </small>
+        </>
+      ) : (
+        <small>
+          {zh
+            ? "所选周期暂无交付记录。启用采集后，从新签出的证书版本开始统计。"
+            : "No delivery records. Tracking starts with versions issued after collection begins."}
+        </small>
+      )}
+    </Card>
   );
 }

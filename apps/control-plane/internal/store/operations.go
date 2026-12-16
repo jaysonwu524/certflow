@@ -8,7 +8,24 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+type DeliveryStats struct {
+	Late              int    `json:"late"`
+	Product           string `json:"product"`
+	Mature            int    `json:"mature"`
+	Automatic         int    `json:"automatic"`
+	Manual            int    `json:"manual"`
+	Pending           int    `json:"pending"`
+	Versions          int    `json:"versions"`
+	Complete          int    `json:"complete"`
+	Previous          int    `json:"previous"`
+	PreviousAutomatic int    `json:"previousAutomatic"`
+}
+
 type Operations struct {
+	Invalid     int                 `json:"invalid"`
+	Unscheduled int                 `json:"unscheduled"`
+	Unresolved  int                 `json:"unresolved"`
+	Delivery    []DeliveryStats     `json:"delivery"`
 	AsOf        time.Time           `json:"asOf"`
 	Enabled     int                 `json:"enabled"`
 	LoggedIn    int                 `json:"loggedIn"`
@@ -109,15 +126,20 @@ func (s *Store) SampleOperations(ctx context.Context) error {
 }
 
 const operationsLive = `WITH usage AS MATERIALIZED(SELECT * FROM operations_usage),
- risk AS (SELECT c.id,c.owner_id FROM operations_certificates c
+ expiring AS (SELECT c.owner_id,
+ CASE WHEN NOT c.valid THEN 'invalid' WHEN NOT c.renew THEN 'unscheduled'
+ WHEN EXISTS(SELECT FROM certificate_incidents i WHERE i.certificate_id=c.id AND i.operation='renew') THEN 'unresolved' END AS reason
+ FROM operations_certificates c
  WHERE c.not_after>now() AND c.not_after<=now()+interval '7 days'
- AND (NOT c.renew OR NOT c.valid OR EXISTS(SELECT FROM certificate_incidents i WHERE i.certificate_id=c.id AND i.operation='renew')))
+ ), risk AS (SELECT * FROM expiring WHERE reason IS NOT NULL)
 SELECT now(), count(*),count(*) FILTER(WHERE u.last_login_at>=now()-interval '30 days'),
  (SELECT count(*) FROM users WHERE status='active' AND deleted_at IS NULL)-count(*),
  count(x.owner_id),
  count(*) FILTER(WHERE x.owner_id IS NULL AND EXISTS(SELECT FROM operations_certificates c WHERE c.owner_id=u.id AND c.valid AND c.renew)),
  coalesce(sum(x.sites),0),coalesce(sum(x.unmapped),0),coalesce(sum(x.targets),0),
  (SELECT count(*) FROM risk),(SELECT count(DISTINCT owner_id) FROM risk),
+ (SELECT count(*) FROM risk WHERE reason='invalid'),(SELECT count(*) FROM risk WHERE reason='unscheduled'),
+ (SELECT count(*) FROM risk WHERE reason='unresolved'),
  (SELECT count(*) FROM certificate_incidents i JOIN operations_certificates c ON c.id=i.certificate_id WHERE i.operation='deploy'),
  (SELECT min(day)::text FROM operations_days WHERE definition=1 AND day<(now() AT TIME ZONE 'Asia/Shanghai')::date AND sampled_at>=(day+time '23:45') AT TIME ZONE 'Asia/Shanghai')
 FROM operations_accounts u LEFT JOIN usage x ON x.owner_id=u.id`
@@ -142,10 +164,35 @@ SELECT (SELECT count(*) FROM operations_accounts WHERE created_at>=$1 AND create
  AND r.certificate_id=d.certificate_id AND r.created_at BETWEEN d.observed_at AND d.due_at))
  FROM due d`
 
+// Compare equally long issuance periods. Only closed 24h windows
+// contribute to either rate, even if a newer version already succeeded.
+const operationsDelivery = `WITH samples AS (
+ SELECT product,version_id,issued_at >= $1 AS current_period,
+ issued_at + interval '24 hours' <= now() AS mature,
+ coalesce(delivered_at <= issued_at + interval '24 hours', false) AS timely, delivered_at>issued_at+interval '24 hours' AS late,manual
+ FROM operations_delivery d JOIN operations_accounts a ON a.id=d.owner_id
+ WHERE issued_at >= $1::timestamptz-($2::timestamptz-$1::timestamptz) AND issued_at < $2
+), versions AS (
+ SELECT coalesce(product,'all') AS product,version_id,current_period,mature,
+ count(*) AS targets,count(*) FILTER(WHERE timely AND NOT manual) AS automatic,
+ count(*) FILTER(WHERE timely AND manual) AS assisted, count(*) FILTER(WHERE late) AS late
+ FROM samples GROUP BY GROUPING SETS ((product,version_id,current_period,mature),(version_id,current_period,mature))
+)
+SELECT coalesce(sum(late) FILTER(WHERE current_period AND mature),0), product,
+ coalesce(sum(targets) FILTER(WHERE current_period AND mature),0),
+ coalesce(sum(automatic) FILTER(WHERE current_period AND mature),0),
+ coalesce(sum(assisted) FILTER(WHERE current_period AND mature),0),
+ coalesce(sum(targets) FILTER(WHERE current_period AND NOT mature),0),
+ count(*) FILTER(WHERE current_period AND mature),
+ count(*) FILTER(WHERE current_period AND mature AND targets=automatic),
+ coalesce(sum(targets) FILTER(WHERE NOT current_period AND mature),0),
+ coalesce(sum(automatic) FILTER(WHERE NOT current_period AND mature),0)
+ FROM versions GROUP BY product ORDER BY product<>'all',product`
+
 func (s *Store) AdminOperations(ctx context.Context, period string) (Operations, error) {
 	var out Operations
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, operationsLive).Scan(&out.AsOf, &out.Enabled, &out.LoggedIn, &out.Excluded, &out.Managed, &out.RenewalOnly, &out.Sites, &out.Unmapped, &out.Targets, &out.Urgent, &out.AtRisk, &out.Incidents, &out.FirstDay); err != nil {
+		if err := tx.QueryRow(ctx, operationsLive).Scan(&out.AsOf, &out.Enabled, &out.LoggedIn, &out.Excluded, &out.Managed, &out.RenewalOnly, &out.Sites, &out.Unmapped, &out.Targets, &out.Urgent, &out.AtRisk, &out.Invalid, &out.Unscheduled, &out.Unresolved, &out.Incidents, &out.FirstDay); err != nil {
 			return err
 		}
 		zone := time.FixedZone("CST", 8*3600)
@@ -165,7 +212,15 @@ func (s *Store) AdminOperations(ctx context.Context, period string) (Operations,
 		if err := tx.QueryRow(ctx, operationsPeriod, start, end).Scan(&out.Registered, &out.Renewed, &out.Owners, &out.Due, &out.OnTime); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT product,count(*),count(*) FILTER(WHERE aligned)
+		rows, err := tx.Query(ctx, operationsDelivery, start, end)
+		if err != nil {
+			return err
+		}
+		out.Delivery, err = pgx.CollectRows(rows, pgx.RowToStructByPos[DeliveryStats])
+		if err != nil {
+			return err
+		}
+		rows, err = tx.Query(ctx, `SELECT product,count(*),count(*) FILTER(WHERE aligned)
  FROM operations_targets GROUP BY product ORDER BY count(*) DESC,product`)
 		if err != nil {
 			return err

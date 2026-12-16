@@ -67,7 +67,7 @@ func TestAdminOperations(t *testing.T) {
 	sql(`INSERT INTO operations_days(day,sampled_at)
  SELECT d,(d+time '23:57') AT TIME ZONE 'Asia/Shanghai' FROM (SELECT (now() AT TIME ZONE 'Asia/Shanghai')::date-1 AS d) x`)
 	out := report("7", 200)
-	if out.Enabled != 1 || out.Excluded != 1 || out.Managed != 1 || out.LoggedIn != 0 || out.Sites != 1 || out.Targets != 2 || out.AtRisk != 1 || out.Urgent != 1 || len(out.Products) != 2 || out.Days[7].Managed == nil || *out.Days[7].Managed != 0 || out.FirstDay == nil {
+	if out.Enabled != 1 || out.Excluded != 1 || out.Managed != 1 || out.LoggedIn != 0 || out.Sites != 1 || out.Targets != 2 || out.AtRisk != 1 || out.Urgent != 1 || out.Unresolved != 1 || len(out.Products) != 2 || out.Days[7].Managed == nil || *out.Days[7].Managed != 0 || out.FirstDay == nil {
 		t.Fatalf("wrong totals %+v", out)
 	}
 	sql("UPDATE edge_plans SET follow=false")
@@ -75,7 +75,7 @@ func TestAdminOperations(t *testing.T) {
 		t.Fatal("manual counted")
 	}
 	sql("UPDATE automation_tasks SET enabled=false WHERE certificate_id=$1", cert)
-	if r := report("30", 200); r.RenewalOnly != 0 {
+	if r := report("30", 200); r.RenewalOnly != 0 || r.Unscheduled != 1 || r.Unresolved != 0 {
 		t.Fatal("disabled renewal counted")
 	}
 
@@ -106,8 +106,27 @@ func TestAdminOperations(t *testing.T) {
 	if r := report("7", 200); r.OnTime != 0 {
 		t.Fatal("late renewal counted as on time")
 	}
+	// Same version on two targets, one exactly at the deadline and one
+	// just after it. A third target lacks a receipt. The prior week stays separate.
+	sql(`WITH t AS (SELECT ((now() AT TIME ZONE 'Asia/Shanghai')::date-3+time '12:00') AT TIME ZONE 'Asia/Shanghai' AS d)
+    INSERT INTO operations_delivery (owner_id,version_id,product,target_id,issued_at,delivered_at)
+    SELECT $1,$2,'cdn',gen_random_uuid(),d,d+delay FROM t CROSS JOIN
+      unnest(ARRAY[interval '24 hours',interval '24 hours 1 second',NULL]) delay`, f.user, version)
+	sql(`INSERT INTO operations_delivery (owner_id,version_id,product,target_id,issued_at,delivered_at)
+    VALUES ($1,gen_random_uuid(),'cdn',gen_random_uuid(),now()-interval '10 days',now()-interval '10 days')`, f.user)
+	if r := report("7", 200); len(r.Delivery) != 2 || r.Delivery[0] != (store.DeliveryStats{Product: "all", Mature: 3, Automatic: 1, Late: 1, Versions: 1, Previous: 1, PreviousAutomatic: 1}) {
+		t.Fatalf("window boundaries %+v", r.Delivery)
+	}
+	// An open window may have a success receipt but must stay out of
+	// both rates until 24h have elapsed. Align yesterday with the report clock.
+	sql(`INSERT INTO operations_delivery (owner_id,version_id,product,target_id,issued_at,delivered_at)
+    SELECT $1,gen_random_uuid(),'oss',gen_random_uuid(),t,t
+    FROM (SELECT date_trunc('day', now() AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai' - interval '1 microsecond' AS t) a`, f.user)
+	if r := report("7", 200); r.Delivery[0].Pending != 1 || r.Delivery[0].Mature != 3 {
+		t.Fatalf("immature sample %+v", r.Delivery)
+	}
 	sql("INSERT INTO operations_exclusions(owner_id) VALUES($1)", f.user)
-	if r := report("month", 200); r.Enabled != 0 || r.Excluded != 2 {
+	if r := report("month", 200); r.Enabled != 0 || r.Excluded != 2 || len(r.Delivery) != 0 {
 		t.Fatal("excluded user counted")
 	}
 	sql("UPDATE users SET role='user' WHERE id=$1", admin.ID)

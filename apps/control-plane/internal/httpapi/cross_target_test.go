@@ -154,6 +154,23 @@ func TestCrossTargetRenewal(t *testing.T) {
 	if cloud.installed["b"] != "2" || cloud.installed["c"] != "" || cloud.installed["d"] != "1" {
 		t.Fatal("manual, paused or retried listener changed unexpectedly")
 	}
+	// The first version had three automatic listeners. The renewal had
+	// two listeners, three edge domains and one panel site. Only b needed help.
+	var total, delivered, assisted int
+	check(f.conn.QueryRow(ctx, `SELECT count(*),count(delivered_at),count(*) FILTER(WHERE manual)
+ FROM operations_delivery WHERE version_id=$1`, latest.Version).Scan(&total, &delivered, &assisted))
+	if total != 6 || delivered != 6 || assisted != 1 {
+		t.Fatalf("renewal destinations=%d delivered=%d assisted=%d", total, delivered, assisted)
+	}
+	_, err = f.conn.Exec(ctx, `UPDATE operations_delivery SET issued_at=issued_at-interval '2 days',
+ delivered_at=delivered_at-interval '2 days'`)
+	check(err)
+	report, err := db.AdminOperations(ctx, "7")
+	check(err)
+	if len(report.Delivery) != 6 || report.Delivery[0] != (store.DeliveryStats{Product: "all", Mature: 9, Automatic: 8, Manual: 1, Versions: 2, Complete: 1}) {
+		t.Fatalf("delivery report %+v", report.Delivery)
+	}
+
 }
 
 // The panel starts with its own shared certificate, signed by the same local CA.
