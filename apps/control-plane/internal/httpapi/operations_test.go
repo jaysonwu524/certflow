@@ -132,3 +132,89 @@ func TestAdminOperations(t *testing.T) {
 	sql("UPDATE users SET role='user' WHERE id=$1", admin.ID)
 	report("30", 403)
 }
+
+func TestOperationsEconomics(t *testing.T) {
+	f := newLifecycleFixture(t)
+	ctx, check := f.ctx, f.check
+	sql := func(query string, args ...any) { t.Helper(); _, err := f.conn.Exec(ctx, query, args...); check(err) }
+	report := func() store.Operations { t.Helper(); r, err := f.db.AdminOperations(ctx, "7"); check(err); return r }
+	r := report()
+	if r.Growth != nil || len(r.Cohorts) > 0 || r.Cost.Total != nil {
+		t.Fatal("missing snapshots")
+	}
+	sql(`INSERT INTO operations_days(day,sampled_at)
+ SELECT d,(d+time '23:56') AT TIME ZONE 'Asia/Shanghai' FROM
+ (SELECT (now() AT TIME ZONE 'Asia/Shanghai')::date-n d FROM generate_series(1,100) n) dates`)
+	// Historical owners deliberately have no current user records.
+	insert := func(days int, owner string, sites int) {
+		t.Helper()
+		sql(`INSERT INTO operations_daily(day,owner_id,targets,sites,unmapped)
+ VALUES((now() AT TIME ZONE 'Asia/Shanghai')::date-$1::integer,$2,$3,$3,0)`, days, owner, sites)
+	}
+	a, b, c, d := id.New(), id.New(), id.New(), id.New()
+	insert(91, a, 1)
+	insert(91, b, 1)
+	insert(31, c, 1)
+	insert(8, a, 2)
+	insert(8, d, 1)
+	insert(1, a, 5)
+	insert(1, c, 2)
+	insert(1, id.New(), 4)
+	r = report()
+	want := store.Growth{First: 1, Returned: 1, Lost: 1, AddedSites: 6, LostSites: 1, ExistingSites: 3, ExistingTargets: 3, Expanding: 1}
+	if len(r.Distribution) != 2 || r.Distribution[0].Accounts != 3 || r.Distribution[0].Units != 11 || r.Distribution[0].Band != "other" {
+		t.Fatalf("usage bands %+v", r.Distribution)
+	}
+	if r.Growth == nil || *r.Growth != want || len(r.Cohorts) != 2 ||
+		r.Cohorts[0] != (store.Cohort{Week: "other", Horizon: 30, Eligible: 1, Retained: 1}) ||
+		r.Cohorts[1] != (store.Cohort{Week: "other", Horizon: 90, Eligible: 2, Retained: 1}) {
+		t.Fatalf("growth %+v cohorts %+v", r.Growth, r.Cohorts)
+	}
+	sql("UPDATE operations_days SET sampled_at=sampled_at-interval '2 hours' WHERE day=(now() AT TIME ZONE 'Asia/Shanghai')::date-1")
+	if r = report(); r.Growth != nil || r.Cohorts[1].Missing != 2 || r.Cohorts[1].Retained != 0 {
+		t.Fatalf("gap %+v", r.Cohorts)
+	}
+	f.request("PUT", "/admin/operations/cost", nil, 403, nil)
+	admin, err := f.db.CreateUser(ctx, "economics@example.test", "test")
+	check(err)
+	sql("UPDATE users SET role='admin' WHERE id=$1", admin.ID)
+	session, err := f.db.CreateSession(ctx, admin, time.Hour)
+	check(err)
+	save := func(body map[string]any, want int) {
+		t.Helper()
+		raw, err := json.Marshal(body)
+		check(err)
+		req := httptest.NewRequest("PUT", "/api/v1/admin/operations/cost", bytes.NewReader(raw))
+		req.AddCookie(&http.Cookie{Name: accessCookieName, Value: session.Token})
+		w := httptest.NewRecorder()
+		f.server.Router().ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("cost status %d expected %d", w.Code, want)
+		}
+	}
+	body := map[string]any{"month": r.Cost.Month, "fixed": -1, "variable": 0, "minutes": 90}
+	save(body, 422)
+	body["fixed"] = 20000
+	save(body, 204)
+	save(body, 409)
+	if report().Cost.Total != nil {
+		t.Fatal("missing rate treated as zero")
+	}
+	body["revision"] = 1
+	body["hourly"] = 4000
+	save(body, 204)
+	sql("DELETE FROM operations_daily")
+	sql("UPDATE operations_days SET sampled_at=(day+time '23:56') AT TIME ZONE 'Asia/Shanghai'")
+	if report().Cost.PerAccount != nil {
+		t.Fatal("no account days")
+	}
+	sql("INSERT INTO operations_daily SELECT day,gen_random_uuid(),1,1,0 FROM operations_days CROSS JOIN generate_series(1,2)")
+	cost := report().Cost
+	if cost.Total == nil || *cost.Total != 26000 || cost.PerAccount == nil || *cost.PerAccount != 13000 || cost.Covered != cost.Days {
+		t.Fatalf("monthly amounts %+v", cost)
+	}
+	sql("DELETE FROM operations_days WHERE day=$1::text::date", cost.Month+"-01")
+	if report().Cost.PerAccount != nil {
+		t.Fatal("incomplete month")
+	}
+}

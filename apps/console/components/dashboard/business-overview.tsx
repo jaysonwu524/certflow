@@ -1,6 +1,7 @@
 "use client";
 
 import { Alert, Button, Card, Chip, EmptyState, ListBox, Spinner, Table } from "@heroui/react";
+import { Economics, type EconomicsReport } from "./economics";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -29,7 +30,7 @@ type Delivery = {
   previous: number;
   previousAutomatic: number;
 };
-type Report = {
+type Report = EconomicsReport & {
   delivery: Delivery[];
   asOf: string;
   start: string;
@@ -317,6 +318,7 @@ function Summary({ report: r }: { report: Report }) {
           </small>
         </Card>
       </div>
+      <Economics report={r} />
       <DeliveryQuality rows={r.delivery} start={r.start} end={r.end} />
       <Card className="flow-panel">
         <div className="flow-heading">

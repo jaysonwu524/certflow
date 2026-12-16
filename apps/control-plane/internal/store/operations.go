@@ -22,32 +22,36 @@ type DeliveryStats struct {
 }
 
 type Operations struct {
-	Invalid     int                 `json:"invalid"`
-	Unscheduled int                 `json:"unscheduled"`
-	Unresolved  int                 `json:"unresolved"`
-	Delivery    []DeliveryStats     `json:"delivery"`
-	AsOf        time.Time           `json:"asOf"`
-	Enabled     int                 `json:"enabled"`
-	LoggedIn    int                 `json:"loggedIn"`
-	Excluded    int                 `json:"excluded"`
-	Managed     int                 `json:"managed"`
-	RenewalOnly int                 `json:"renewalOnly"`
-	Sites       int                 `json:"sites"`
-	Unmapped    int                 `json:"unmapped"`
-	Targets     int                 `json:"targets"`
-	Urgent      int                 `json:"urgent"`
-	AtRisk      int                 `json:"atRisk"`
-	Incidents   int                 `json:"incidents"`
-	Start       string              `json:"start"`
-	End         string              `json:"end"`
-	Registered  int                 `json:"registered"`
-	Renewed     int                 `json:"renewed"`
-	Owners      int                 `json:"owners"`
-	Due         int                 `json:"due"`
-	OnTime      int                 `json:"onTime"`
-	FirstDay    *string             `json:"firstDay"`
-	Products    []OperationsProduct `json:"products"`
-	Days        []OperationsDay     `json:"days"`
+	Distribution []UsageBand         `json:"distribution"`
+	Cohorts      []Cohort            `json:"cohorts"`
+	Growth       *Growth             `json:"growth"`
+	Cost         MonthlyCost         `json:"cost"`
+	Invalid      int                 `json:"invalid"`
+	Unscheduled  int                 `json:"unscheduled"`
+	Unresolved   int                 `json:"unresolved"`
+	Delivery     []DeliveryStats     `json:"delivery"`
+	AsOf         time.Time           `json:"asOf"`
+	Enabled      int                 `json:"enabled"`
+	LoggedIn     int                 `json:"loggedIn"`
+	Excluded     int                 `json:"excluded"`
+	Managed      int                 `json:"managed"`
+	RenewalOnly  int                 `json:"renewalOnly"`
+	Sites        int                 `json:"sites"`
+	Unmapped     int                 `json:"unmapped"`
+	Targets      int                 `json:"targets"`
+	Urgent       int                 `json:"urgent"`
+	AtRisk       int                 `json:"atRisk"`
+	Incidents    int                 `json:"incidents"`
+	Start        string              `json:"start"`
+	End          string              `json:"end"`
+	Registered   int                 `json:"registered"`
+	Renewed      int                 `json:"renewed"`
+	Owners       int                 `json:"owners"`
+	Due          int                 `json:"due"`
+	OnTime       int                 `json:"onTime"`
+	FirstDay     *string             `json:"firstDay"`
+	Products     []OperationsProduct `json:"products"`
+	Days         []OperationsDay     `json:"days"`
 }
 type OperationsProduct struct {
 	Product string `json:"product"`
@@ -141,7 +145,7 @@ SELECT now(), count(*),count(*) FILTER(WHERE u.last_login_at>=now()-interval '30
  (SELECT count(*) FROM risk WHERE reason='invalid'),(SELECT count(*) FROM risk WHERE reason='unscheduled'),
  (SELECT count(*) FROM risk WHERE reason='unresolved'),
  (SELECT count(*) FROM certificate_incidents i JOIN operations_certificates c ON c.id=i.certificate_id WHERE i.operation='deploy'),
- (SELECT min(day)::text FROM operations_days WHERE definition=1 AND day<(now() AT TIME ZONE 'Asia/Shanghai')::date AND sampled_at>=(day+time '23:45') AT TIME ZONE 'Asia/Shanghai')
+ (SELECT min(day)::text FROM operations_closed_days)
 FROM operations_accounts u LEFT JOIN usage x ON x.owner_id=u.id`
 
 const operationsPeriod = `WITH renewals AS MATERIALIZED (
@@ -198,6 +202,7 @@ func (s *Store) AdminOperations(ctx context.Context, period string) (Operations,
 		zone := time.FixedZone("CST", 8*3600)
 		now := out.AsOf.In(zone)
 		end := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, zone)
+		monthEnd := end.AddDate(0, 0, 1-end.Day())
 		start := end.AddDate(0, 0, -30)
 		switch period {
 		case "7":
@@ -205,7 +210,7 @@ func (s *Store) AdminOperations(ctx context.Context, period string) (Operations,
 		case "90":
 			start = end.AddDate(0, 0, -90)
 		case "month":
-			end = end.AddDate(0, 0, 1-end.Day())
+			end = monthEnd
 			start = end.AddDate(0, -1, 0)
 		}
 		out.Start, out.End = start.Format(time.DateOnly), end.AddDate(0, 0, -1).Format(time.DateOnly)
@@ -233,14 +238,16 @@ func (s *Store) AdminOperations(ctx context.Context, period string) (Operations,
  SELECT dates.day::text,CASE WHEN d.day IS NOT NULL THEN count(x.owner_id) END,
  CASE WHEN d.day IS NOT NULL THEN coalesce(sum(x.sites),0) END,
  CASE WHEN d.day IS NOT NULL THEN coalesce(sum(x.targets),0) END
- FROM dates LEFT JOIN operations_days d ON dates.day=d.day AND d.definition=1
- AND d.sampled_at>=(d.day+time '23:45') AT TIME ZONE 'Asia/Shanghai'
+ FROM dates LEFT JOIN operations_closed_days d ON dates.day=d.day
  LEFT JOIN operations_daily x ON x.day=d.day GROUP BY dates.day,d.day ORDER BY dates.day`, out.Start, out.End)
 		if err != nil {
 			return err
 		}
 		out.Days, err = pgx.CollectRows(rows, pgx.RowToStructByPos[OperationsDay])
-		return err
+		if err != nil {
+			return err
+		}
+		return loadEconomics(ctx, tx, &out, monthEnd)
 	})
 	return out, err
 }

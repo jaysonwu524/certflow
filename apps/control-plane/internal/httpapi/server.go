@@ -132,6 +132,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/dashboard", s.dashboard)
 		api.Get("/admin/dashboard", s.adminDashboard)
 		api.Get("/admin/operations", s.adminOperations)
+		api.Put("/admin/operations/cost", s.saveOperationsCost)
 		api.Get("/admin/observability", s.adminObservability)
 		api.Get("/cloud-credentials", s.listCloudCredentials)
 		api.Post("/cloud-credentials", s.createCloudCredential)
@@ -1521,6 +1522,35 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, dashboard)
+}
+
+func (s *Server) saveOperationsCost(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	if !requireAdmin(w, r) {
+		return
+	}
+	var c store.CostInput
+	if !decodeBody(w, r, &c) {
+		return
+	}
+	now := time.Now().In(time.FixedZone("CST", 8*3600))
+	last := now.AddDate(0, 0, -now.Day()).Format("2006-01")
+	invalid := func(n *int64, max int64) bool { return n != nil && (*n < 0 || *n > max) }
+	if c.Month != last || c.Revision < 0 || c.Revision > 2147483646 ||
+		invalid(c.Fixed, 1e11) || invalid(c.Variable, 1e11) || invalid(c.Minutes, 1e6) || invalid(c.Hourly, 1e8) {
+		writeError(w, 422, "invalid_monthly_cost", "Check the reporting month and amounts.")
+		return
+	}
+	saved, err := s.store.SaveOperationsCost(r.Context(), c)
+	if err != nil {
+		writeError(w, 503, "operations_unavailable", "Could not save costs.")
+		return
+	}
+	if !saved {
+		writeError(w, 409, "cost_changed", "Costs were updated. Refresh before saving.")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) adminOperations(w http.ResponseWriter, r *http.Request) {
