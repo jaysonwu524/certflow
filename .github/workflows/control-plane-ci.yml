@@ -56,12 +56,24 @@ jobs:
       working-directory: ./apps/control-plane
       run: go vet ./...
 
-    - name: Test and build TLS agent
+    - name: Extract Nginx for loopback TLS tests without starting a system service
+      run: |
+        cd "$RUNNER_TEMP"
+        sudo apt-get update -qq
+        apt-get download nginx
+        dpkg-deb -x nginx_*.deb nginx-test
+        "$RUNNER_TEMP/nginx-test/usr/sbin/nginx" -v
+
+    - name: Test and build TLS agent and local Nginx pilot
       working-directory: ./apps/agent
       env:
         GOWORK: 'off'
+        CERTFLOW_TEST_NGINX: ${{ runner.temp }}/nginx-test/usr/sbin/nginx
+        CERTFLOW_TEST_NGINX_CLI: ${{ runner.temp }}/certflow-nginx
       run: |
         go vet ./...
+        go build -o "$CERTFLOW_TEST_NGINX_CLI" ./cmd/certflow-nginx
+        CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o "$RUNNER_TEMP/certflow-nginx-arm64" ./cmd/certflow-nginx
         go test -race -count=1 ./...
         go build -o "$RUNNER_TEMP/certflow-agent" ./cmd/certflow-agent
         CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o "$RUNNER_TEMP/certflow-agent-arm64" ./cmd/certflow-agent

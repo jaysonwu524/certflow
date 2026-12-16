@@ -4,6 +4,8 @@
 
 核验仅代表该主机对应监听器在检查时提供的证书。公网、CDN、ALB 和其他节点需要单独核对。运行账户无需读取网站密钥、访问 Docker 或控制 Web 服务。Agent 不监听端口，不执行远程命令，不签发或部署证书。Compose 默认不启动此程序。
 
+[独立 Nginx 本机换证试点](cmd/certflow-nginx/README.md) 使用单独构建的命令行工具。此 Agent 不具备调用它的权限或接口。
+
 ## 构建和注册
 
 1. 使用 Go 1.26 在仓库根执行 `make agent-build`。产物为 `apps/agent/certflow-agent`。交叉编译 Linux 时可用 `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 make agent-build`，ARM 主机改用 `arm64`。

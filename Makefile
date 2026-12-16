@@ -44,7 +44,10 @@ control-plane-test-coverage: ## 生成 Control Plane 覆盖率报告
 control-plane-lint: ## 运行 Control Plane 静态检查
 	cd $(CONTROL_PLANE_DIR) && go vet ./...
 
-.PHONY: agent-build agent-test agent-lint
+.PHONY: agent-build agent-test agent-lint nginx-pilot-build
+nginx-pilot-build: ## 构建独立 Nginx 本机换证试点工具
+	cd $(AGENT_DIR) && go build -o certflow-nginx ./cmd/certflow-nginx
+
 agent-build: ## 构建只读 TLS Agent
 	cd $(AGENT_DIR) && go build -o certflow-agent ./cmd/certflow-agent
 
@@ -80,6 +83,7 @@ lint: control-plane-lint agent-lint console-lint ## 运行所有静态检查
 build: control-plane-build agent-build console-build ## 构建所有可发布应用
 
 clean: ## 清理本地构建产物
+	rm -f $(AGENT_DIR)/certflow-nginx
 	rm -f $(AGENT_DIR)/certflow-agent
 	rm -f $(CONTROL_PLANE_DIR)/certflow $(CONTROL_PLANE_DIR)/dbinit
 	rm -f $(CONTROL_PLANE_DIR)/coverage.out $(CONTROL_PLANE_DIR)/coverage.html
