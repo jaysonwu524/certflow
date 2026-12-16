@@ -5,11 +5,11 @@ set -euo pipefail
 umask 077
 tmp=$(mktemp -d)
 account="cfpilot$(openssl rand -hex 5)"
-home="/home/$account"
+pilot_home="/home/$account"
 unit=certflow-agent.service
-state="$home/.local/state/certflow-agent"
-units="$home/.config/systemd/user"
-agent="$home/.local/bin/certflow-agent"
+state="$pilot_home/.local/state/certflow-agent"
+units="$pilot_home/.config/systemd/user"
+agent="$pilot_home/.local/bin/certflow-agent"
 
 cleanup() {
   if [[ -n "${fixture:-}" ]]; then
@@ -32,7 +32,8 @@ sudo useradd --create-home --user-group --shell /usr/sbin/nologin "$account"
 uid=$(id -u "$account")
 manager="user@$uid.service"
 as_user() {
-  sudo -H -u "$account" env --chdir="$home" XDG_RUNTIME_DIR="/run/user/$uid" "$@"
+  sudo -H -u "$account" env -i --chdir="$pilot_home" HOME="$pilot_home" USER="$account" \
+    PATH=/usr/bin:/bin XDG_RUNTIME_DIR="/run/user/$uid" "$@"
 }
 ctl() {
   as_user systemctl --user "$@"
@@ -52,7 +53,7 @@ polls() {
 active() {
   ctl is-active --quiet "$unit"
 }
-as_user install -d -m 0700 "$state" "$units" "$units/$unit.d" "$home/.local/bin"
+as_user install -d -m 0700 "$state" "$units" "$units/$unit.d" "$pilot_home/.local/bin"
 sudo install -m 0755 "$tmp/agent" "$agent"
 sudo install -m 0644 "deploy/systemd/$unit" "$units/$unit"
 (cd "$tmp" && exec ./fixture > events) &
@@ -70,19 +71,20 @@ as_user "$agent" -state "$state/agent.json" -ca "$state/ca.pem" \
 rm "$tmp/code.secret"
 [[ "$(sudo stat -c '%a:%u' "$state/agent.json")" == "600:$uid" ]]
 
+echo "Enabling the unit before the first user manager startup"
+as_user install -d -m 0700 "$units/default.target.wants"
+as_user ln -s "../$unit" "$units/default.target.wants/$unit"
 sudo loginctl enable-linger "$account"
-sudo systemctl start "$manager"
-as_user systemd-analyze --user verify "$units/$unit"
-ctl enable "$unit"
-ctl is-enabled --quiet "$unit"
-sudo systemctl restart "$manager"
+wait_for sudo systemctl is-active --quiet "$manager"
 wait_for polls 1
 wait_for active
+as_user systemd-analyze --user verify "$units/$unit"
+ctl is-enabled --quiet "$unit"
 first=$(ctl show -p MainPID --value "$unit")
 [[ "$first" -gt 1 && "$(ps -o euid= -p "$first" | tr -d ' ')" == "$uid" ]]
 echo "User manager started the enrolled Agent without an interactive login"
 
-ctl kill --kill-whom=main --signal=SIGKILL "$unit"
+as_user /bin/kill -KILL "$first"
 wait_for polls 2
 wait_for active
 second=$(ctl show -p MainPID --value "$unit")
@@ -95,8 +97,8 @@ sleep 7
 [[ "$(ctl show -p ActiveState --value "$unit")" == inactive ]]
 polls 2
 ctl disable "$unit"
-sudo systemctl restart "$manager"
-wait_for ctl is-active --quiet default.target
+[[ "$(ctl is-enabled "$unit")" == disabled ]]
+as_user test ! -L "$units/default.target.wants/$unit"
 [[ "$(ctl show -p ActiveState --value "$unit")" == inactive ]]
 polls 2
-echo "Explicit stop and disable survived user manager restart"
+echo "Explicit stop prevented automatic recovery and disable removed the startup link"

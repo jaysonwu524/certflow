@@ -47,6 +47,6 @@ loginctl show-user certflow-agent -p Linger
 
 ## 隔离验收
 
-[GitHub Actions](../../.github/workflows/agent-service.yml) 使用临时 Ubuntu 运行器和随机创建的专用账号。仅重启该账号的用户管理器。回环测试服务校验注册、原设备签名和 TLS 指纹，检查异常退出后的自动重启、主动停止和禁用。测试结束后清理账号与测试文件。脚本仅供一次性运行器使用。
+[GitHub Actions](../../.github/workflows/agent-service.yml) 使用临时 Ubuntu 运行器和随机创建的专用账号。在该账号的用户管理器首次启动前设置默认启动链接，再启用 linger。回环测试服务校验注册、原设备签名和 TLS 指纹，检查异常退出后的自动重启、主动停止和禁用。测试结束后清理账号与测试文件。脚本仅供一次性运行器使用。
 
 [镜像演练](../../docs/operations/upgrade-v2.md#用已发布镜像做隔离演练) 另行验证真实控制台的离线、重连与撤销。整机重启、实际跨主机链路和真实站点仍需在获授权的测试环境验收。
