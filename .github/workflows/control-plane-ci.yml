@@ -19,6 +19,20 @@ on:
       - '.github/workflows/control-plane-ci.yml'
 
 jobs:
+  image:
+    name: Build control plane images without emulation
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: ./apps/control-plane
+          platforms: linux/amd64,linux/arm64
+          outputs: type=cacheonly
+
   test:
     name: Test
     runs-on: ubuntu-latest
@@ -88,7 +102,7 @@ jobs:
         DATABASE_URL: postgres://certflow:certflow@localhost:5432/certflow_test?sslmode=disable
         CERTFLOW_ENCRYPTION_KEY: dGVzdC1lbmNyeXB0aW9uLWtleS0zMi1ieXRlcwo=
       run: |
-        go test -v -race -coverprofile=coverage.out -covermode=atomic ./...
+        CERTFLOW_TEST_PG_BACKUP=1 go test -v -race -coverprofile=coverage.out -covermode=atomic ./...
 
     - name: Upload coverage to Codecov
       uses: codecov/codecov-action@v5
