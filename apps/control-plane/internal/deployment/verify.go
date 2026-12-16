@@ -53,9 +53,28 @@ func verifySite(ctx context.Context, host string, leaf *x509.Certificate) string
 	return "unavailable"
 }
 
+var excludedPrefixes = []netip.Prefix{}
+
+func init() {
+	for _, cidr := range []string{"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4", "2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20"} {
+		excludedPrefixes = append(excludedPrefixes, netip.MustParsePrefix(cidr))
+	}
+}
+
 func publicAddress(ip netip.Addr) bool {
-	return ip.IsGlobalUnicast() && !ip.IsPrivate() && !netip.MustParsePrefix("100.64.0.0/10").Contains(ip) &&
-		!netip.MustParsePrefix("64:ff9b::/96").Contains(ip)
+	ip = ip.Unmap()
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.Zone() != "" {
+		return false
+	}
+	if ip.Is6() && !netip.MustParsePrefix("2000::/3").Contains(ip) {
+		return false
+	}
+	for _, block := range excludedPrefixes {
+		if block.Contains(ip) {
+			return false
+		}
+	}
+	return true
 }
 
 func verifyEndpoint(ctx context.Context, address, host string, leaf *x509.Certificate, roots *x509.CertPool) string {

@@ -1,12 +1,13 @@
 "use client";
+import { SelectField } from "@/components/ui/select-field";
 import { siteProblem, siteStatus } from "@/lib/site-status";
 import { formatDate, formatDateTime } from "@/lib/presentation";
 import { translateErrorCode } from "@/lib/error-message";
-import Link from "next/link";
+import Link from "@/components/ui/app-link";
 import { useState, useEffect } from "react";
 import { usePathname, useSearchParams, useRouter } from "next/navigation";
 import { Globe, Plus } from "lucide-react";
-import { Button } from "@heroui/react";
+import { Button, Card, Form, Input, TextField, Label, Link as HeroLink, ListBox, Alert } from "@heroui/react";
 import { ResourceModal, ModalCancelButton } from "@/components/ui/resource-modal";
 import { useLocale } from "@/components/providers/locale-provider";
 import { apiRequest } from "@/lib/api-client";
@@ -27,7 +28,7 @@ export function SiteManager({ sites, credentials }: Props) {
     router.refresh();
   }
   return (
-    <section className="flow-panel flow-stack">
+    <Card className="flow-panel flow-stack">
       <div className="flow-heading">
         <h2>
           {zh ? "已连接的网站" : "Connected sites"} · {sites.length}
@@ -48,7 +49,9 @@ export function SiteManager({ sites, credentials }: Props) {
             </small>
             {site.certificateId ? (
               <>
-                <Link href={"/certificates?selected=" + site.certificateId}>{site.certificateName} ↗</Link>
+                <Link href={"/workspace?selected=" + site.certificateId + "&site=" + site.id}>
+                  {site.certificateName} ↗
+                </Link>
                 <small>
                   {zh ? "当前证书到期" : "Certificate expiry"} · {formatDate(site.notAfter, locale)}
                   {site.installedUntil && site.notAfter !== site.installedUntil
@@ -108,7 +111,7 @@ export function SiteManager({ sites, credentials }: Props) {
       ) : null}
       <Link href="/certificates">{zh ? "前往证书管理绑定关系 →" : "Manage bindings in Certificates →"}</Link>
       {open ? <SiteForm credentials={credentials} site={editing} close={close} /> : null}
-    </section>
+    </Card>
   );
 }
 
@@ -124,7 +127,7 @@ function useOptions<T>(url: string) {
       });
     return () => controller.abort();
   }, [url]);
-  return result?.url === url ? result : { items: [], error: "" };
+  return result?.url === url ? { ...result, loading: false } : { items: [], error: "", loading: !!url };
 }
 
 function SiteForm({
@@ -197,91 +200,128 @@ function SiteForm({
         </>
       }
     >
-      <form id="site-form" onSubmit={save} className="flow-stack">
-        <label className="field">
-          {zh ? "网站名称" : "Site name"}
-          <input
-            name="name"
-            required
-            defaultValue={site?.name}
-            placeholder={zh ? "官方网站" : "Company website"}
-          />
-        </label>
+      <Form id="site-form" onSubmit={save} className="flow-stack">
+        <TextField className="field" isRequired name="name">
+          <Label>{zh ? "网站名称" : "Site name"}</Label>
+          <Input defaultValue={site?.name} placeholder={zh ? "官方网站" : "Company website"} />
+        </TextField>
         {!site ? (
           <div className="field-grid">
-            <label className="field">
-              {t("nav.credentials")}
-              <select
-                required
+            <div className="field">
+              <SelectField
+                isRequired
                 value={cloud}
-                onChange={(e) => {
-                  setCloud(e.target.value);
+                onChange={(value) => {
+                  setCloud(value);
                   setRegion("");
                   setAlb("");
                   setListener("");
                 }}
+                label={t("nav.credentials")}
+                placeholder="—"
               >
-                <option value="">—</option>
                 {credentials.map((c) => (
-                  <option key={c.id} value={c.id}>
+                  <ListBox.Item key={c.id} id={c.id} textValue={c.name}>
                     {c.name}
-                  </option>
+                    <ListBox.ItemIndicator />
+                  </ListBox.Item>
                 ))}
-              </select>
-              <a href="/cloud-credentials" target="_blank" rel="noreferrer">
+              </SelectField>
+              <HeroLink href="/cloud-credentials" target="_blank" rel="noreferrer">
                 {zh ? "配置阿里云凭证 ↗" : "Connect Aliyun ↗"}
-              </a>
-            </label>
-            <label className="field">
-              {zh ? "地域" : "Region"}
-              <select
-                disabled={!cloud}
+              </HeroLink>
+            </div>
+            <div className="field">
+              <SelectField
+                isDisabled={!cloud || !regions.items.length}
                 value={region}
-                onChange={(e) => {
-                  setRegion(e.target.value);
+                onChange={(value) => {
+                  setRegion(value);
                   setAlb("");
                   setListener("");
                 }}
+                label={zh ? "地域" : "Region"}
+                placeholder={
+                  regions.loading
+                    ? zh
+                      ? "读取中…"
+                      : "Loading…"
+                    : cloud && !regions.items.length
+                      ? zh
+                        ? "暂无可用选项"
+                        : "No options"
+                      : "—"
+                }
               >
-                <option value="">—</option>
                 {regions.items.map((r) => (
-                  <option key={r.id} value={r.id}>
+                  <ListBox.Item key={r.id} id={r.id} textValue={r.name || r.id}>
                     {r.name || r.id}
-                  </option>
+                    <ListBox.ItemIndicator />
+                  </ListBox.Item>
                 ))}
-              </select>
-            </label>
-            <label className="field">
-              ALB
-              <select
-                disabled={!region}
+              </SelectField>
+            </div>
+            <div className="field">
+              <SelectField
+                isDisabled={!region || !balancers.items.length}
                 value={alb}
-                onChange={(e) => {
-                  setAlb(e.target.value);
+                onChange={(value) => {
+                  setAlb(value);
                   setListener("");
                 }}
+                label="ALB"
+                placeholder={
+                  balancers.loading
+                    ? zh
+                      ? "读取中…"
+                      : "Loading…"
+                    : region && !balancers.items.length
+                      ? zh
+                        ? "暂无可用选项"
+                        : "No options"
+                      : "—"
+                }
               >
-                <option value="">—</option>
                 {balancers.items.map((b) => (
-                  <option key={b.id} value={b.id}>
+                  <ListBox.Item key={b.id} id={b.id} textValue={b.name || b.id}>
                     {b.name || b.id}
-                  </option>
+                    <ListBox.ItemIndicator />
+                  </ListBox.Item>
                 ))}
-              </select>
-            </label>
-            <label className="field">
-              {zh ? "监听器" : "Listener"}
-              <select disabled={!alb} value={listener} onChange={(e) => setListener(e.target.value)}>
-                <option value="">—</option>
+              </SelectField>
+            </div>
+            <div className="field">
+              <SelectField
+                isDisabled={!alb || !listeners.items.length}
+                value={listener}
+                onChange={(value) => setListener(value)}
+                label={zh ? "监听器" : "Listener"}
+                placeholder={
+                  listeners.loading
+                    ? zh
+                      ? "读取中…"
+                      : "Loading…"
+                    : alb && !listeners.items.length
+                      ? zh
+                        ? "暂无可用选项"
+                        : "No options"
+                      : "—"
+                }
+              >
                 {listeners.items
                   .filter((l) => ["HTTPS", "QUIC"].includes(l.protocol))
                   .map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.protocol} · {l.port} · {l.description || l.id}
-                    </option>
+                    <ListBox.Item
+                      key={l.id}
+                      id={l.id}
+                      textValue={[l.protocol, l.port, l.description || l.id].join(" · ")}
+                    >
+                      {[l.protocol, l.port, l.description || l.id].join(" · ")}
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
                   ))}
-              </select>
-            </label>
+              </SelectField>
+            </div>
           </div>
         ) : (
           <small>
@@ -289,26 +329,21 @@ function SiteForm({
             {site.listenerBound ? (zh ? "监听器已绑定证书" : "Listener linked") : zh ? "未绑定" : "Unlinked"}
           </small>
         )}
-        <label className="field">
-          {zh ? "HTTPS 验证域名（可选）" : "HTTPS hostname (optional)"}
-          <input
-            name="hostname"
-            placeholder="www.example.com"
-            defaultValue={site?.hostname}
-            pattern="[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}"
-          />
+        <TextField className="field" name="hostname" pattern="[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}">
+          <Label>{zh ? "HTTPS 验证域名（可选）" : "HTTPS hostname (optional)"}</Label>
+          <Input placeholder="www.example.com" defaultValue={site?.hostname} />
           <small>
             {zh
               ? "仅用于直连公网 HTTPS 443 核对指纹。使用 CDN、QUIC 或其他端口时留空。"
               : "For direct public HTTPS on port 443. Leave empty for CDN, QUIC or other ports."}
           </small>
-        </label>
+        </TextField>
         {message ? (
-          <div role="alert" className="form-error">
-            {message}
-          </div>
+          <Alert status="danger" role="alert" className="form-error">
+            <Alert.Content>{message}</Alert.Content>
+          </Alert>
         ) : null}
-      </form>
+      </Form>
     </ResourceModal>
   );
 }

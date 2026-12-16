@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/regenbio/certflow/apps/control-plane/internal/alb"
 	"github.com/regenbio/certflow/apps/control-plane/internal/aliyunrpc"
 	"github.com/regenbio/certflow/apps/control-plane/internal/cloudprovider"
 	"github.com/regenbio/certflow/apps/control-plane/internal/cryptobox"
@@ -115,6 +116,23 @@ func (p *Processor) Handle(ctx context.Context, claimed store.ClaimedJob, report
 		}
 	}
 
+	guard, err := p.store.FirstSwitch(ctx, configuration.TargetID)
+	if err != nil {
+		return job.Retryable("takeover_guard_failed", "Unable to load the original binding", 0)
+	}
+	if guard.Plan != "" {
+		if guard.Blocked {
+			return p.fail(claimed, classify(alb.ErrBindingChanged))
+		}
+		if guard.Version != configuration.CloudCredential.VersionID || leaf == nil {
+			return job.Permanent("takeover_changed", "Cloud configuration changed. Review the takeover.")
+		}
+		for _, name := range guard.Domains {
+			if leaf.VerifyHostname(name) != nil {
+				return job.Permanent("takeover_coverage", "New certificate does not cover the confirmed domains")
+			}
+		}
+	}
 	remoteCertificateID := ""
 	if err := reporter.Step(ctx, "upload_certificate", map[string]string{"target": configuration.TargetName}, func(ctx context.Context) error {
 		if err := p.store.WithCertificateCloudAssetLock(ctx, configuration.CertificateVersionID, configuration.CloudCredential.ID, func(ctx context.Context) error {
@@ -125,7 +143,7 @@ func (p *Processor) Handle(ctx context.Context, claimed store.ClaimedJob, report
 			if err != nil {
 				return job.Retryable("deployment_configuration_load_failed", "could not reload deployment configuration", 0)
 			}
-			if latest.CertificateVersionID != configuration.CertificateVersionID || latest.CloudCredential.ID != configuration.CloudCredential.ID {
+			if latest.CertificateVersionID != configuration.CertificateVersionID || latest.CloudCredential.ID != configuration.CloudCredential.ID || latest.CloudCredential.VersionID != configuration.CloudCredential.VersionID || latest.ListenerConflict || latest.VersionInvalid {
 				return job.Permanent("version_superseded", "certificate or credential changed before upload")
 			}
 			if latest.RemoteCertificateID != "" && latest.LastUploadedVersionID == configuration.CertificateVersionID {
@@ -198,7 +216,19 @@ func (p *Processor) Handle(ctx context.Context, claimed store.ClaimedJob, report
 				latest.CloudCredential.VersionID != configuration.CloudCredential.VersionID {
 				return job.Permanent("deployment_superseded", "deployment binding or certificate changed")
 			}
+			if guard.Plan != "" {
+				current, err := p.store.FirstSwitch(ctx, configuration.TargetID)
+				if err != nil {
+					return job.Retryable("takeover_guard_failed", "Unable to confirm the original binding", 0)
+				}
+				if current.Plan != guard.Plan || current.Blocked {
+					return classify(alb.ErrBindingChanged)
+				}
+			}
 			return classify(loadBalancer.UpdateListenerCertificate(ctx, credentials, cloudprovider.UpdateCertificateRequest{
+				ExpectedDefault: guard.Expected, RecordDefault: func(observed string) error {
+					return p.store.RecordSwitch(ctx, configuration.TargetID, remoteCertificateID, observed)
+				},
 				RegionID: configuration.RegionID, LoadBalancerID: configuration.LoadBalancerID, ListenerID: configuration.ListenerID, CertificateID: remoteCertificateID,
 			}))
 		}); err != nil {
@@ -230,6 +260,9 @@ func (p *Processor) fail(claimed store.ClaimedJob, err error) error {
 func classify(err error) error {
 	if err == nil {
 		return nil
+	}
+	if errors.Is(err, alb.ErrBindingChanged) {
+		return job.Permanent("takeover_changed", "Listener certificate changed. Review the binding before deployment.")
 	}
 	var provider *aliyunrpc.Error
 	if errors.As(err, &provider) {

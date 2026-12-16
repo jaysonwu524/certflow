@@ -5,13 +5,13 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { ReactNode } from "react";
 import { useLocale } from "@/components/providers/locale-provider";
 
-export type DashboardView = "system" | "observability" | "mine";
+export type DashboardView = "operations" | "system" | "observability" | "mine";
 
 export function DashboardViewTabs({ view, children }: { view: DashboardView; children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
 
   function changeView(nextView: DashboardView) {
     const params = new URLSearchParams(searchParams.toString());
@@ -22,6 +22,7 @@ export function DashboardViewTabs({ view, children }: { view: DashboardView; chi
       params.set("view", nextView);
       params.delete("scope");
     }
+    if (nextView !== "operations") params.delete("period");
     const query = params.toString();
     router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
   }
@@ -36,6 +37,10 @@ export function DashboardViewTabs({ view, children }: { view: DashboardView; chi
         <Tabs.List aria-label={t("dashboard.viewLabel")}>
           <Tabs.Tab id="system">
             {t("overview.scopeAll")}
+            <Tabs.Indicator />
+          </Tabs.Tab>
+          <Tabs.Tab id="operations">
+            {locale === "zh-CN" ? "运营" : "Adoption"}
             <Tabs.Indicator />
           </Tabs.Tab>
           <Tabs.Tab id="mine">

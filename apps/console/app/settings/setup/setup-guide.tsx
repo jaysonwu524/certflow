@@ -1,5 +1,6 @@
 "use client";
-import Link from "next/link";
+import { Card } from "@heroui/react";
+import Link from "@/components/ui/app-link";
 import { CheckCircle2 } from "lucide-react";
 import { useLocale } from "@/components/providers/locale-provider";
 import { CloudCredentialManager } from "@/features/credentials/components/cloud-credential-manager";
@@ -52,7 +53,7 @@ export function SetupGuide({
       ];
   return (
     <div className="flow-stack">
-      <section className="flow-panel flow-stack">
+      <Card className="flow-panel flow-stack">
         <div className="flow-heading">
           <h2>{zh ? "自动续期接入向导" : "Auto-renewal setup"}</h2>
           <Link href="/settings">{t("nav.settings")}</Link>
@@ -80,7 +81,7 @@ export function SetupGuide({
               : t("certificate.create") + " →"}
           </Link>
         ) : null}
-      </section>
+      </Card>
       {step === 0 ? (
         <CloudCredentialManager credentials={credentials} />
       ) : step === 1 ? (

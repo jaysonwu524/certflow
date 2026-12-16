@@ -1,3 +1,4 @@
+import { Card, EmptyState } from "@heroui/react";
 import { cookies } from "next/headers";
 import { PageHeader } from "@/components/layout/page-header";
 import { CloudCredentialManager } from "@/features/credentials/components/cloud-credential-manager";
@@ -29,8 +30,8 @@ export default async function ConfigurationPage({ params }: { params: Promise<{ 
   return (
     <>
       <PageHeader title={en?"Settings":"配置"} description={en?"CertFlow settings":"CertFlow 配置"} />
-      <section className="panel">
-        <div className="resource-empty-state resource-empty-state-empty" role="status">
+      <Card className="panel">
+        <EmptyState className="resource-empty-state resource-empty-state-empty" role="status">
           <span className="resource-empty-state-icon" aria-hidden="true">
             <CircleSlash size={34} strokeWidth={1.45} />
           </span>
@@ -40,8 +41,8 @@ export default async function ConfigurationPage({ params }: { params: Promise<{ 
               <p>{en?"Select an available page in the sidebar.":"请从侧边栏选择一个可用的资源管理页面。"}</p>
             </div>
           </div>
-        </div>
-      </section>
+        </EmptyState>
+      </Card>
     </>
   );
 }

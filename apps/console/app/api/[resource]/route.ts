@@ -6,7 +6,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ reso
   const { resource } = await params;
   if (!resources.has(resource)) return NextResponse.json({ code: "not_found", message: "resource not found" }, { status: 404 });
 
-  return proxyAPI(request, `/${resource}`);
+  const mine = new URL(request.url).searchParams.get("scope") === "mine";
+  return proxyAPI(request, `/${resource}${mine ? "?scope=mine" : ""}`);
 }
 
 export async function POST(request: Request, { params }: { params: Promise<{ resource: string }> }) {

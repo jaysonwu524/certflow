@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
-import { Card, Table, Tag, TagGroup } from "@heroui/react";
+import Link from "@/components/ui/app-link";
+import { Card, Table, Tag, TagGroup, EmptyState } from "@heroui/react";
 import { AlertTriangle, ArrowUpRight, CheckCircle2, Mail, ServerCog, UsersRound } from "lucide-react";
 import type { ReactNode } from "react";
 import { AdminDashboardCharts } from "@/components/charts/admin-dashboard-charts";
@@ -126,7 +126,7 @@ export function AdminDashboardOverview({ dashboard }: { dashboard: AdminDashboar
       <AdminDashboardCharts dashboard={dashboard} />
 
       <section className="content-grid admin-risk-grid">
-        <article className="panel">
+        <Card className="panel">
           <div className="panel-header">
             <div>
               <h2>{t("admin.riskCertificates")}</h2>
@@ -137,7 +137,7 @@ export function AdminDashboardOverview({ dashboard }: { dashboard: AdminDashboar
             </Link>
           </div>
           {dashboard.riskCertificates.length === 0 ? (
-            <p className="admin-panel-empty">{t("admin.noCertificateRisks")}</p>
+            <EmptyState className="admin-panel-empty">{t("admin.noCertificateRisks")}</EmptyState>
           ) : (
             <Table className="dashboard-table" variant="secondary">
               <Table.ScrollContainer>
@@ -177,8 +177,8 @@ export function AdminDashboardOverview({ dashboard }: { dashboard: AdminDashboar
               </Table.ScrollContainer>
             </Table>
           )}
-        </article>
-        <article className="panel">
+        </Card>
+        <Card className="panel">
           <div className="panel-header">
             <div>
               <h2>{t("admin.recentFailedExecutions")}</h2>
@@ -189,7 +189,7 @@ export function AdminDashboardOverview({ dashboard }: { dashboard: AdminDashboar
             </Link>
           </div>
           {dashboard.failedExecutions.length === 0 ? (
-            <p className="admin-panel-empty">{t("admin.noFailedExecutions")}</p>
+            <EmptyState className="admin-panel-empty">{t("admin.noFailedExecutions")}</EmptyState>
           ) : (
             <Table className="dashboard-table dashboard-execution-table" variant="secondary">
               <Table.ScrollContainer>
@@ -221,10 +221,10 @@ export function AdminDashboardOverview({ dashboard }: { dashboard: AdminDashboar
               </Table.ScrollContainer>
             </Table>
           )}
-        </article>
+        </Card>
       </section>
 
-      <article className="panel admin-owners-panel">
+      <Card className="panel admin-owners-panel">
         <div className="panel-header">
           <div>
             <h2>{t("admin.userDistribution")}</h2>
@@ -240,7 +240,7 @@ export function AdminDashboardOverview({ dashboard }: { dashboard: AdminDashboar
           <div><span>{t("admin.automationCount")}</span><strong>{dashboard.resourceOwners.reduce((total, owner) => total + owner.automationCount, 0)}</strong></div>
         </div>
         {dashboard.resourceOwners.length === 0 ? (
-          <p className="admin-panel-empty">{t("admin.noUserResources")}</p>
+          <EmptyState className="admin-panel-empty">{t("admin.noUserResources")}</EmptyState>
         ) : (
           <Table className="dashboard-table" variant="secondary">
             <Table.ScrollContainer>
@@ -271,7 +271,7 @@ export function AdminDashboardOverview({ dashboard }: { dashboard: AdminDashboar
             </Table.ScrollContainer>
           </Table>
         )}
-      </article>
+      </Card>
     </div>
   );
 }

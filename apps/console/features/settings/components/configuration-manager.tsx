@@ -2,7 +2,20 @@
 
 import { useEffect, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Button, Checkbox, Dropdown, Input, ListBox, Select, TextArea } from "@heroui/react";
+import { Spinner,
+  Button,
+  Checkbox,
+  Dropdown,
+  Input,
+  ListBox,
+  Select,
+  TextArea,
+  Table,
+  Card,
+  Form,
+  Label,
+  Alert,
+} from "@heroui/react";
 import { Ellipsis, KeyRound, Pencil, Plus, Trash2 } from "lucide-react";
 import { StatusTag } from "@/components/ui/status-tag";
 import { ResourceEmptyState } from "@/components/ui/resource-empty-state";
@@ -162,7 +175,7 @@ export function ConfigurationManager({ resource, rows, cloudCredentials = [] }: 
 
   return (
     <div className="configuration-layout">
-      <section className="panel">
+      <Card className="panel">
         <div className="panel-header">
           <div>
             <h2>{labels.singular}</h2>
@@ -181,7 +194,7 @@ export function ConfigurationManager({ resource, rows, cloudCredentials = [] }: 
           onEdit={(id) => setModal({ selected: id, mode: "edit" })}
           onDelete={requestDelete}
         />
-      </section>
+      </Card>
       <ResourceModal
         isOpen={formOpen}
         onOpenChange={(open) => !open && closeAll()}
@@ -199,10 +212,10 @@ export function ConfigurationManager({ resource, rows, cloudCredentials = [] }: 
           </>
         }
       >
-        <form id="configuration-form" className="drawer-form" onSubmit={submit}>
+        <Form id="configuration-form" className="drawer-form" onSubmit={submit}>
           <div className="field-grid">
             <div className="field field-wide">
-              <label htmlFor="name">名称</label>
+              <Label htmlFor="name">名称</Label>
               <Input
                 id="name"
                 name="name"
@@ -227,11 +240,11 @@ export function ConfigurationManager({ resource, rows, cloudCredentials = [] }: 
             ) : null}
           </div>
           {error ? (
-            <div className="form-error" role="alert">
-              {error}
-            </div>
+            <Alert status="danger" className="form-error" role="alert">
+              <Alert.Content>{error}</Alert.Content>
+            </Alert>
           ) : null}
-        </form>
+        </Form>
       </ResourceModal>
       <ResourceModal
         isOpen={detailOpen}
@@ -279,18 +292,36 @@ function CloudCredentialFields({ initial }: { initial?: CloudCredentialRow }) {
   const [provider, setProvider] = useState(initial?.provider ?? "aliyun");
 
   // Provider configuration
-  const providerConfig: Record<string, { label: string; fields: Array<{ key: string; label: string; type: string; placeholder?: string; help?: string }> }> = {
+  const providerConfig: Record<
+    string,
+    {
+      label: string;
+      fields: Array<{ key: string; label: string; type: string; placeholder?: string; help?: string }>;
+    }
+  > = {
     aliyun: {
       label: "阿里云 (Alibaba Cloud)",
       fields: [
-        { key: "access_key_id", label: "AccessKey ID", type: "text", placeholder: "LTAI...", help: "阿里云访问密钥ID" },
+        {
+          key: "access_key_id",
+          label: "AccessKey ID",
+          type: "text",
+          placeholder: "LTAI...",
+          help: "阿里云访问密钥ID",
+        },
         { key: "access_key_secret", label: "AccessKey Secret", type: "password", help: "阿里云访问密钥密文" },
       ],
     },
     aws: {
       label: "AWS (Amazon Web Services)",
       fields: [
-        { key: "access_key_id", label: "Access Key ID", type: "text", placeholder: "AKIA...", help: "AWS访问密钥ID" },
+        {
+          key: "access_key_id",
+          label: "Access Key ID",
+          type: "text",
+          placeholder: "AKIA...",
+          help: "AWS访问密钥ID",
+        },
         { key: "secret_access_key", label: "Secret Access Key", type: "password", help: "AWS秘密访问密钥" },
       ],
     },
@@ -315,7 +346,7 @@ function CloudCredentialFields({ initial }: { initial?: CloudCredentialRow }) {
   return (
     <>
       <div className="field field-wide">
-        <label htmlFor="provider">云平台</label>
+        <Label htmlFor="provider">云平台</Label>
         <Select
           id="provider"
           name="provider"
@@ -336,14 +367,12 @@ function CloudCredentialFields({ initial }: { initial?: CloudCredentialRow }) {
             </ListBox>
           </Select.Popover>
         </Select>
-        {initial && (
-          <span className="field-help">编辑时不可修改云平台类型</span>
-        )}
+        {initial && <span className="field-help">编辑时不可修改云平台类型</span>}
       </div>
 
       {currentConfig.fields.map((field) => (
         <div key={field.key} className="field">
-          <label htmlFor={field.key}>{field.label}</label>
+          <Label htmlFor={field.key}>{field.label}</Label>
           <Input
             id={field.key}
             name={`credentials.${field.key}`}
@@ -363,7 +392,7 @@ function ACMEAccountFields({ initial }: { initial?: ACMEAccountRow }) {
   return (
     <>
       <div className="field field-wide">
-        <label htmlFor="directoryUrl">ACME Directory URL</label>
+        <Label htmlFor="directoryUrl">ACME Directory URL</Label>
         <Input
           id="directoryUrl"
           name="directoryUrl"
@@ -373,11 +402,11 @@ function ACMEAccountFields({ initial }: { initial?: ACMEAccountRow }) {
         />
       </div>
       <div className="field">
-        <label htmlFor="email">联系邮箱</label>
+        <Label htmlFor="email">联系邮箱</Label>
         <Input id="email" name="email" type="email" defaultValue={initial?.email ?? ""} required />
       </div>
       <div className="field">
-        <label htmlFor="privateKeyAlgorithm">账户密钥算法</label>
+        <Label htmlFor="privateKeyAlgorithm">账户密钥算法</Label>
         <Select id="privateKeyAlgorithm" name="privateKeyAlgorithm" defaultSelectedKey="ecdsa_p256">
           <Select.Trigger>
             <Select.Value />
@@ -393,7 +422,7 @@ function ACMEAccountFields({ initial }: { initial?: ACMEAccountRow }) {
         </Select>
       </div>
       <div className="field field-wide">
-        <label htmlFor="privateKey">账户私钥 PEM（可选）</label>
+        <Label htmlFor="privateKey">账户私钥 PEM（可选）</Label>
         <TextArea id="privateKey" name="privateKey" autoComplete="off" />
         <span className="field-help">
           留空将按所选算法自动生成；仅在导入已有 ACME 账户时填写。私钥只会加密保存，创建后不再回显。
@@ -459,7 +488,7 @@ function DNSAccountFields({
   return (
     <>
       <div className="field field-wide">
-        <label htmlFor="cloudCredentialId">云凭证</label>
+        <Label htmlFor="cloudCredentialId">云凭证</Label>
         <Select
           id="cloudCredentialId"
           name="cloudCredentialId"
@@ -486,7 +515,7 @@ function DNSAccountFields({
           允许管理的 Zone
         </span>
         <div className="zone-picker" role="group" aria-labelledby="allowedZonesLabel">
-          {loading ? <span className="field-help">正在从阿里云获取 Zone...</span> : null}
+          {loading ? <span className="field-help" role="status"><Spinner size="sm" />正在从阿里云获取 Zone...</span> : null}
           {!loading && !zoneError && !credentialId ? (
             <span className="field-help">先选择云凭证，再加载该凭证可管理的 Zone。</span>
           ) : null}
@@ -512,9 +541,9 @@ function DNSAccountFields({
           ))}
         </div>
         {zoneError ? (
-          <span className="field-help zone-error" role="alert">
-            {zoneError}
-          </span>
+          <Alert className="field-help zone-error" status="danger" role="alert">
+            <Alert.Content>{zoneError}</Alert.Content>
+          </Alert>
         ) : (
           <span className="field-help">
             从阿里云获取后多选 Zone。DNS-01 仅会在选中的 Zone 中创建 challenge TXT 记录。
@@ -582,93 +611,52 @@ function ConfigurationTable({
 }) {
   if (rows.length === 0) return <ResourceEmptyState icon={KeyRound} title={empty} size="compact" />;
 
-  if (resource === "cloud-credentials") {
-    return (
-      <div className="table-wrap">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>名称</th>
-              <th>提供商</th>
-              <th>凭证摘要</th>
-              <th>状态</th>
-              <th aria-label="操作" />
-            </tr>
-          </thead>
-          <tbody>
-            {(rows as CloudCredentialRow[]).map((row) => (
-              <tr key={row.id} className="interactive-row" onClick={() => onSelect(row.id)}>
-                <td className="row-title">{row.name}</td>
-                <td className="muted">{row.provider}</td>
-                <td className="muted">{row.credentialHint}</td>
-                <td>
-                  <StatusTag status={row.status} />
-                </td>
-                <ResourceRowActions row={row} onEdit={onEdit} onDelete={onDelete} />
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    );
-  }
-  if (resource === "acme-accounts") {
-    return (
-      <div className="table-wrap">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>名称</th>
-              <th>联系邮箱</th>
-              <th>Directory</th>
-              <th>状态</th>
-              <th aria-label="操作" />
-            </tr>
-          </thead>
-          <tbody>
-            {(rows as ACMEAccountRow[]).map((row) => (
-              <tr key={row.id} className="interactive-row" onClick={() => onSelect(row.id)}>
-                <td className="row-title">{row.name}</td>
-                <td className="muted">{row.email}</td>
-                <td className="domain-list">{row.directoryUrl}</td>
-                <td>
-                  <StatusTag status={row.status} />
-                </td>
-                <ResourceRowActions row={row} onEdit={onEdit} onDelete={onDelete} />
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    );
-  }
+  const [label, second, third] = {
+    "cloud-credentials": ["云凭证", "提供商", "凭证摘要"],
+    "acme-accounts": ["ACME 账户", "联系邮箱", "Directory"],
+    "dns-accounts": ["DNS 账户", "Zone", "提供商"],
+  }[resource];
   return (
-    <div className="table-wrap">
-      <table className="data-table">
-        <thead>
-          <tr>
-            <th>名称</th>
-            <th>Zone</th>
-            <th>提供商</th>
-            <th>状态</th>
-            <th aria-label="操作" />
-          </tr>
-        </thead>
-        <tbody>
-          {(rows as DNSAccountRow[]).map((row) => (
-            <tr key={row.id} className="interactive-row" onClick={() => onSelect(row.id)}>
-              <td className="row-title">{row.name}</td>
-              <td className="domain-list">{row.allowedZones.join(", ")}</td>
-              <td className="muted">{row.provider}</td>
-              <td>
-                <StatusTag status={row.status} />
-              </td>
-              <ResourceRowActions row={row} onEdit={onEdit} onDelete={onDelete} />
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <Table>
+      <Table.ScrollContainer>
+        <Table.Content aria-label={label} onRowAction={(id) => onSelect(String(id))}>
+          <Table.Header>
+            <Table.Column isRowHeader>名称</Table.Column>
+            <Table.Column>{second}</Table.Column>
+            <Table.Column>{third}</Table.Column>
+            <Table.Column>状态</Table.Column>
+            <Table.Column>操作</Table.Column>
+          </Table.Header>
+          <Table.Body>
+            {rows.map((row) => (
+              <Table.Row key={row.id} id={row.id} className="interactive-row">
+                <Table.Cell className="row-title">{row.name}</Table.Cell>
+                <Table.Cell className="muted">
+                  {"allowedZones" in row
+                    ? row.allowedZones.join(", ")
+                    : "directoryUrl" in row
+                      ? row.email
+                      : row.provider}
+                </Table.Cell>
+                <Table.Cell className="muted">
+                  {"directoryUrl" in row
+                    ? row.directoryUrl
+                    : "credentialHint" in row
+                      ? row.credentialHint
+                      : row.provider}
+                </Table.Cell>
+                <Table.Cell>
+                  <StatusTag status={row.status} />
+                </Table.Cell>
+                <Table.Cell className="row-actions">
+                  <ResourceRowActions row={row} onEdit={onEdit} onDelete={onDelete} />
+                </Table.Cell>
+              </Table.Row>
+            ))}
+          </Table.Body>
+        </Table.Content>
+      </Table.ScrollContainer>
+    </Table>
   );
 }
 
@@ -682,29 +670,27 @@ function ResourceRowActions({
   onDelete: (id: string) => void;
 }) {
   return (
-    <td className="row-actions" onClick={(event) => event.stopPropagation()}>
-      <Dropdown>
-        <Dropdown.Trigger className="table-menu-trigger" aria-label={`操作 ${row.name}`}>
-          <Ellipsis size={18} />
-        </Dropdown.Trigger>
-        <Dropdown.Popover placement="bottom end">
-          <Dropdown.Menu
-            onAction={(key) => {
-              if (key === "edit") onEdit(row.id);
-              if (key === "delete") onDelete(row.id);
-            }}
-          >
-            <Dropdown.Item id="edit">
-              <Pencil size={16} />
-              编辑
-            </Dropdown.Item>
-            <Dropdown.Item id="delete" className="danger-menu-item">
-              <Trash2 size={16} />
-              删除
-            </Dropdown.Item>
-          </Dropdown.Menu>
-        </Dropdown.Popover>
-      </Dropdown>
-    </td>
+    <Dropdown>
+      <Dropdown.Trigger className="table-menu-trigger" aria-label={`操作 ${row.name}`}>
+        <Ellipsis size={18} />
+      </Dropdown.Trigger>
+      <Dropdown.Popover placement="bottom end">
+        <Dropdown.Menu
+          onAction={(key) => {
+            if (key === "edit") onEdit(row.id);
+            if (key === "delete") onDelete(row.id);
+          }}
+        >
+          <Dropdown.Item id="edit">
+            <Pencil size={16} />
+            编辑
+          </Dropdown.Item>
+          <Dropdown.Item id="delete" className="danger-menu-item">
+            <Trash2 size={16} />
+            删除
+          </Dropdown.Item>
+        </Dropdown.Menu>
+      </Dropdown.Popover>
+    </Dropdown>
   );
 }

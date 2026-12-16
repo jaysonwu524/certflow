@@ -27,6 +27,11 @@ Thumbs.db
 # Control plane - Go
 apps/control-plane/certflow
 apps/control-plane/dbinit
+apps/agent/certflow-agent
+apps/agent/certflow-nginx
+agent.json
+agent.json.lock
+.agent-*
 *.exe
 *.dll
 *.so

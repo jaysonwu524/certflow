@@ -10,7 +10,12 @@ import (
 
 // Emit only the most urgent current threshold after downtime.
 func (s *Store) AlertExpiringCertificates(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `
+	_, err := s.alertExpiringCertificates(ctx)
+	return err
+}
+
+func (s *Store) alertExpiringCertificates(ctx context.Context) (int, error) {
+	result, err := s.pool.Exec(ctx, `
  WITH due AS (
    SELECT v.id,c.owner_user_id,c.id AS cert_id,c.name,v.not_after,
           CASE WHEN v.not_after<=now() THEN 0 WHEN v.not_after<=now()+interval '1 day' THEN 1
@@ -27,7 +32,7 @@ func (s *Store) AlertExpiringCertificates(ctx context.Context) error {
     CASE WHEN days=0 THEN 'expired' ELSE 'expiring' END,
     jsonb_build_object('certificateId',cert_id,'name',name,'days',days,'notAfter',not_after))
  FROM due JOIN sent ON sent.version_id=due.id`)
-	return err
+	return int(result.RowsAffected()), err
 }
 
 // Independent sites use six-hour checks. Existing ALB policies retain their
@@ -41,6 +46,8 @@ func (s *Store) QueueSiteInspections(ctx context.Context) (int, error) {
   JOIN deployment_targets t ON t.id=d.deployment_target_id AND t.deleted_at IS NULL AND t.status='active'
   WHERE c.deleted_at IS NULL AND c.status NOT IN ('disabled','revoked') AND v.revoked_at IS NULL
     AND v.not_after>now() AND v.not_before<=now()
+ AND NOT EXISTS(SELECT FROM takeover_claims tc WHERE tc.target_id=t.id AND (NOT tc.repair OR tc.switched_at IS NULL))
+    AND NOT EXISTS(SELECT 1 FROM site_sync_pauses p WHERE p.certificate_id=c.id AND p.deployment_target_id=t.id)
     AND NOT EXISTS(SELECT 1 FROM certificate_site_links l WHERE l.certificate_id=c.id
         AND l.deployment_target_id=t.id AND l.task_id IS NOT NULL)
     AND NOT EXISTS(SELECT 1 FROM jobs WHERE kind='deploy' AND payload->>'certificate_id'=c.id::text

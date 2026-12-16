@@ -38,6 +38,8 @@ NOTICE
 testdata/
 
 # Build artifacts
+/certflow
+/dbinit
 bin/
 dist/
 

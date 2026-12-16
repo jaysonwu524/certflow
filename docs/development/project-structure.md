@@ -34,7 +34,7 @@ certflow/
         credentials/               云凭证、ACME 账户与 DNS 账户
         settings/                  管理员配置与个人设置
       lib/                         API 客户端、展示与营销文案工具
-    agent/                         未来远程执行面，独立 Go Module
+    agent/                         本机 TLS 核验试点，独立 Go Module
   contracts/
     control-plane/                 Console 与 Control Plane 的版本化 API 契约
     agent/v1/                      Agent 注册、任务与结果协议

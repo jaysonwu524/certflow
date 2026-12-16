@@ -49,7 +49,7 @@ MVP 不实现 HTTP-01、任意脚本执行、可视化流程 DSL、多租户、�
                                          | jobs / audit records |          +----------------------+
                                          +----------------------+
 
-  Future managed network
+  Managed network (read-only pilot)
   +----------------------+       agent.v1 protocol    +---------------------------+
   | Agent                | ------------------------> | Control Plane             |
   | outbound connection  |                            | no direct DB access       |
@@ -77,7 +77,7 @@ certflow/
   apps/
     control-plane/         # API、调度器、worker、PostgreSQL 迁移
     console/               # Next.js App Router 管理控制台
-    agent/                 # 未来内网执行面，独立 Go Module
+    agent/                 # 只读 TLS 核验试点，独立 Go Module
   contracts/
     control-plane/         # Console API 契约
     agent/v1/              # Agent 注册、任务与结果协议
@@ -88,7 +88,7 @@ certflow/
   tools/                   # 诊断与受控运维脚本
 ```
 
-Control Plane 位于 `apps/control-plane/`，Next.js Console 位于 `apps/console/`；二者独立构建和部署。未来 Agent 作为独立模块部署在受管网络中，只通过版本化契约与 Control Plane 通信，不能访问数据库或导入 Control Plane 的 `internal` 包。Control Plane 不将 ACME、DNS 或阿里云 SDK 调用直接放入 HTTP handler。handler 只负责鉴权、参数校验、创建用例请求和返回任务 ID。
+Control Plane 位于 `apps/control-plane/`，Next.js Console 位于 `apps/console/`；二者独立构建和部署。[Agent](../../apps/agent/README.md) 在受管主机上只读核验本机 TLS 证书，只通过版本化契约与 Control Plane 通信，不能访问数据库或导入 Control Plane 的 `internal` 包。Control Plane 不将 ACME、DNS 或阿里云 SDK 调用直接放入 HTTP handler。handler 只负责鉴权、参数校验、创建用例请求和返回任务 ID。
 
 ### 4.1 Console
 

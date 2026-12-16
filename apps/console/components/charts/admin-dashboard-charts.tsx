@@ -1,5 +1,6 @@
 "use client";
 
+import { Card } from "@heroui/react";
 import * as echarts from "echarts";
 import type { EChartsOption } from "echarts";
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
@@ -75,6 +76,53 @@ function Chart({ label, option, ready }: { label: string; option: EChartsOption;
     };
   }, [option, ready]);
   return <div ref={ref} className="dashboard-chart-canvas" role="img" aria-label={label} />;
+}
+
+export function ManagedTrend({
+  dates,
+  values,
+  label,
+}: {
+  dates: string[];
+  values: (number | null)[];
+  label: string;
+}) {
+  const palette = useSyncExternalStore(subscribe, readPalette, () => serverPalette);
+  const option = useMemo<EChartsOption>(
+    () => ({
+      animation: false,
+      color: [palette.accent],
+      grid: { left: 38, right: 22, top: 18, bottom: 32 },
+      tooltip: { trigger: "axis", renderMode: "richText", confine: true },
+      xAxis: {
+        type: "category",
+        data: dates,
+        boundaryGap: false,
+        axisLabel: { color: palette.muted, hideOverlap: true, formatter: (v: string) => v.slice(5) },
+        axisLine: { lineStyle: { color: palette.border } },
+      },
+      yAxis: {
+        type: "value",
+        minInterval: 1,
+        axisLabel: { color: palette.muted },
+        splitLine: { lineStyle: { color: palette.border } },
+      },
+      series: [
+        {
+          type: "line",
+          name: label,
+          data: values,
+          connectNulls: false,
+          symbol: "circle",
+          symbolSize: 6,
+          showAllSymbol: true,
+          areaStyle: { opacity: 0.09 },
+        },
+      ],
+    }),
+    [palette, dates, values, label],
+  );
+  return <Chart label={label} option={option} ready={palette !== serverPalette} />;
 }
 
 export function AdminDashboardCharts({ dashboard }: { dashboard: AdminDashboard }) {
@@ -239,7 +287,7 @@ export function AdminDashboardCharts({ dashboard }: { dashboard: AdminDashboard 
 
   return (
     <section className="admin-dashboard-chart-grid" aria-label={t("admin.systemTrendHealth")}>
-      <article className="panel admin-dashboard-trend">
+      <Card className="panel admin-dashboard-trend">
         <div className="panel-header">
           <div>
             <h2>{t("admin.executionTrend")}</h2>
@@ -247,8 +295,8 @@ export function AdminDashboardCharts({ dashboard }: { dashboard: AdminDashboard 
           </div>
         </div>
         <Chart label={t("admin.executionTrendChart")} option={trendOption} ready={ready} />
-      </article>
-      <article className="panel">
+      </Card>
+      <Card className="panel">
         <div className="panel-header">
           <div>
             <h2>{t("dashboard.expiryDistribution")}</h2>
@@ -256,8 +304,8 @@ export function AdminDashboardCharts({ dashboard }: { dashboard: AdminDashboard 
           </div>
         </div>
         <Chart label={t("dashboard.expiryDistribution")} option={expiryOption} ready={ready} />
-      </article>
-      <article className="panel">
+      </Card>
+      <Card className="panel">
         <div className="panel-header">
           <div>
             <h2>{t("dashboard.automationHealth")}</h2>
@@ -265,7 +313,7 @@ export function AdminDashboardCharts({ dashboard }: { dashboard: AdminDashboard 
           </div>
         </div>
         <Chart label={t("dashboard.automationHealth")} option={automationOption} ready={ready} />
-      </article>
+      </Card>
     </section>
   );
 }

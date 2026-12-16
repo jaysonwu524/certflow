@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
-import { Button, Card, Tag, TagGroup } from "@heroui/react";
+import Link from "@/components/ui/app-link";
+import { Button, Card, Tag, TagGroup, EmptyState } from "@heroui/react";
 import { Activity, Clock3, Database, RefreshCw, ShieldAlert, Workflow } from "lucide-react";
 import { useCallback, useEffect, useId, useState } from "react";
 import { useLocale } from "@/components/providers/locale-provider";
@@ -142,7 +142,7 @@ export function ObservabilityOverview({ initialSnapshot }: { initialSnapshot: Ad
       </section>
 
       <section className="content-grid observability-detail-grid">
-        <article className="panel">
+        <Card className="panel">
           <div className="panel-header">
             <div>
               <h2>{t("observability.workerActivity")}</h2>
@@ -153,7 +153,7 @@ export function ObservabilityOverview({ initialSnapshot }: { initialSnapshot: Ad
             </Link>
           </div>
           {snapshot.jobsInFlight.length === 0 ? (
-            <p className="admin-panel-empty">{t("observability.noWorkers")}</p>
+            <EmptyState className="admin-panel-empty">{t("observability.noWorkers")}</EmptyState>
           ) : (
             <div className="observability-worker-list">
               {snapshot.jobsInFlight.map((job) => (
@@ -164,8 +164,8 @@ export function ObservabilityOverview({ initialSnapshot }: { initialSnapshot: Ad
               ))}
             </div>
           )}
-        </article>
-        <article className="panel">
+        </Card>
+        <Card className="panel">
           <div className="panel-header">
             <div>
               <h2>{t("observability.attention")}</h2>
@@ -190,7 +190,7 @@ export function ObservabilityOverview({ initialSnapshot }: { initialSnapshot: Ad
           <div className="observability-updated-at">
             {t("observability.updatedAt", { value: formatDateTime(updatedAt, locale) })}
           </div>
-        </article>
+        </Card>
       </section>
     </div>
   );

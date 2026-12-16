@@ -266,9 +266,13 @@ func safeWebhookDialContext(ctx context.Context, network, address string) (net.C
 	if err != nil || port != "443" {
 		return nil, errors.New("webhook connection must use HTTPS port 443")
 	}
+	return dialPublic(ctx, network, hostname, port)
+}
+
+func dialPublic(ctx context.Context, network, hostname, port string) (net.Conn, error) {
 	addresses, err := net.DefaultResolver.LookupIPAddr(ctx, hostname)
 	if err != nil {
-		return nil, fmt.Errorf("resolve webhook hostname: %w", err)
+		return nil, fmt.Errorf("resolve hostname: %w", err)
 	}
 	dialer := &net.Dialer{Timeout: 8 * time.Second}
 	var lastErr error
@@ -333,6 +337,14 @@ func notificationSubject(event domain.RealtimeEvent) string {
 	if event.Topic == "certificate.status" && payload["kind"] == "renew" && event.Status == "issued" {
 		return "CertFlow · 续签成功 · " + name
 	}
+	if event.Topic == "takeover.review" {
+		return "CertFlow · 接管计划需重新核对 · " + name
+	}
+	if event.Topic == "monitor.incident" {
+		kind := map[string]string{"scan": "扫描中断", "worker": "执行队列积压", "overdue": "计划逾期", "renewal_risk": "续期风险", "channel": "通知投递异常"}[fmt.Sprint(payload["kind"])]
+		status := map[string]string{"failed": "告警", "recovered": "已恢复", "escalated": "已升级", "disabled": "已停用"}[event.Status]
+		return "CertFlow · " + kind + " · " + status + " · " + name
+	}
 	if event.Topic == "certificate.expiry" {
 		if event.Status == "expired" {
 			return "CertFlow · 证书已过期 · " + name
@@ -341,8 +353,11 @@ func notificationSubject(event domain.RealtimeEvent) string {
 	}
 	if event.Topic == "certificate.incident" {
 		action := "续签"
-		if payload["kind"] == "deploy" {
+		if payload["kind"] == "deploy" || payload["kind"] == "verification" {
 			action = "网站同步"
+			if payload["kind"] == "verification" {
+				action = "网站验证"
+			}
 			if site, ok := payload["site"].(string); ok {
 				name += " / " + strings.Join(strings.Fields(site), " ")
 			}

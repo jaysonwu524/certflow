@@ -76,3 +76,26 @@ func parseCertificateID(raw json.RawMessage) (string, error) {
 	}
 	return number.String(), nil
 }
+
+// Metadata requests no key material. A partial response is useful for display
+// but never sufficient proof that an existing binding may be replaced.
+type Metadata struct {
+	ID          json.RawMessage `json:"Id"`
+	Sans        string          `json:"Sans"`
+	EndDate     string          `json:"EndDate"`
+	Fingerprint string          `json:"Fingerprint"`
+	SHA256      string          `json:"Sha256Fingerprint"`
+}
+
+func (c *Client) Metadata(ctx context.Context, credentials Credentials, certificateID string) (Metadata, error) {
+	var result Metadata
+	err := c.rpc.Call(ctx, endpoint, apiVersion, "GetUserCertificateDetail", credentials, url.Values{"CertId": {certificateID}, "CertFilter": {"true"}}, &result)
+	if err != nil {
+		return Metadata{}, err
+	}
+	got, err := parseCertificateID(result.ID)
+	if err != nil || got != certificateID {
+		return Metadata{}, errors.New("certificate metadata unavailable")
+	}
+	return result, nil
+}

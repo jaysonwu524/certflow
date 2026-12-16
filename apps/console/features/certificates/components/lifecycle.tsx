@@ -1,8 +1,9 @@
 "use client";
-import Link from "next/link";
+import { SelectField } from "@/components/ui/select-field";
+import Link from "@/components/ui/app-link";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Button } from "@heroui/react";
+import { Button, ListBox, Alert } from "@heroui/react";
 import { Globe, ShieldCheck } from "lucide-react";
 import { useLocale } from "@/components/providers/locale-provider";
 import { apiRequest } from "@/lib/api-client";
@@ -213,18 +214,23 @@ export function Lifecycle({
         {available.length ? (
           <div className="flow-row">
             <div className="field">
-              <select
+              <SelectField
                 aria-label={zh ? "选择网站" : "Select site"}
                 value={target}
-                onChange={(e) => setTarget(e.target.value)}
+                onChange={(value) => setTarget(value)}
+                placeholder={zh ? "选择网站" : "Select site"}
               >
-                <option value="">{zh ? "选择网站" : "Select site"}</option>
                 {available.map((site) => (
-                  <option key={site.id} value={site.id}>
-                    {site.name} · {site.hostname || site.listenerId}
-                  </option>
+                  <ListBox.Item
+                    key={site.id}
+                    id={site.id}
+                    textValue={[site.name, site.hostname || site.listenerId].join(" · ")}
+                  >
+                    {[site.name, site.hostname || site.listenerId].join(" · ")}
+                    <ListBox.ItemIndicator />
+                  </ListBox.Item>
                 ))}
-              </select>
+              </SelectField>
             </div>
             <Button
               size="sm"
@@ -279,9 +285,9 @@ export function Lifecycle({
         <p className="confirm-copy">{dialog?.message}</p>
       </ResourceModal>
       {error ? (
-        <div className="form-error" role="alert">
-          {error}
-        </div>
+        <Alert status="danger" className="form-error" role="alert">
+          <Alert.Content>{error}</Alert.Content>
+        </Alert>
       ) : null}
     </section>
   );

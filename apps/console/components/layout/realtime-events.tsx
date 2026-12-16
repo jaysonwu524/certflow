@@ -3,12 +3,15 @@
 import { toast } from "@heroui/react";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
+import { monitorTitle } from "@/lib/monitor";
 import { useLocale } from "@/components/providers/locale-provider";
 
 type RealtimeEvent = {
   id: number;
   topic:
     | "certificate.expiry"
+    | "takeover.review"
+    | "monitor.incident"
     | "certificate.incident"
     | "certificate.status"
     | "execution.status"
@@ -89,6 +92,12 @@ export function RealtimeEvents() {
       // Cursor persistence only improves reconnect replay and is optional.
     }
     const source = new EventSource(`/api/events${cursor ? `?after=${encodeURIComponent(cursor)}` : ""}`);
+    let disconnected = false;
+    source.onerror = () => { disconnected = true; };
+    source.onopen = () => {
+      if (disconnected && pathname.startsWith("/workspace")) router.refresh();
+      disconnected = false;
+    };
     const update = (message: MessageEvent<string>) => {
       let event: RealtimeEvent;
       try {
@@ -102,9 +111,16 @@ export function RealtimeEvents() {
         // The browser may reject storage in private or embedded contexts.
       }
       window.dispatchEvent(new CustomEvent("certflow:realtime", { detail: event }));
+      if (event.topic === "takeover.review") toast.warning(t("notice.takeover",{name:event.payload.name||event.resourceId.slice(0,8)}));
+      if (event.topic === "monitor.incident") {
+        const title = monitorTitle(event.payload, t);
+        if (event.status === "recovered") toast.success(title + " · " + t("status.recovered"));
+        else if (event.status === "disabled") toast.info(title + " · " + t("status.disabled"));
+        else toast.warning(title);
+      }
       if (event.topic === "certificate.incident") {
         const name = [event.payload.name, event.payload.site].filter(Boolean).join(" / ");
-        const title = t(event.payload.kind === "renew" ? "notice.renew" : "notice.deploy", { name });
+        const title = t(event.payload.kind === "verification" ? "notice.verification" : event.payload.kind === "renew" ? "notice.renew" : "notice.deploy", { name });
         if (event.status === "recovered") toast.success(title + " · " + t("status.recovered"));
         else toast.danger(title + " · " + t("notification.status.failed"));
       }

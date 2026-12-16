@@ -1,9 +1,10 @@
 "use client";
 
-import { Badge, Button, Checkbox, Input, ListBox, Popover } from "@heroui/react";
+import { Badge, Button, Spinner, EmptyState, Checkbox, Input, ListBox, Popover } from "@heroui/react";
 import { Bell, BellRing, CheckCheck, Clock3, FileKey2, ListChecks, Search, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { monitorTitle } from "@/lib/monitor";
 import { useLocale, type TranslationKey } from "@/components/providers/locale-provider";
 import { ModalCancelButton, ResourceModal } from "@/components/ui/resource-modal";
 import { StatusTag } from "@/components/ui/status-tag";
@@ -12,6 +13,8 @@ import { apiRequest } from "@/lib/api-client";
 type Notification = {
   id: number;
   topic:
+    | "takeover.review"
+    | "monitor.incident"
     | "certificate.incident"
     | "certificate.expiry"
     | "certificate.status"
@@ -23,6 +26,7 @@ type Notification = {
   payload: {
     days?: number;
     site?: string;
+    targetId?: string;
     kind?: string;
     certificateId?: string;
     name?: string;
@@ -42,6 +46,8 @@ type NotificationPage = {
 };
 
 const statusLabels: Record<string, TranslationKey> = {
+  disabled: "status.disabled",
+  escalated: "status.escalated",
   recovered: "status.recovered",
   expired: "status.expired",
   expiring: "status.expiring",
@@ -56,13 +62,15 @@ const statusLabels: Record<string, TranslationKey> = {
 };
 
 function notificationTitle(item: Notification, t: ReturnType<typeof useLocale>["t"]) {
+  if (item.topic === "takeover.review") return t("notice.takeover",{name:item.payload.name||item.resourceId.slice(0,8)});
+  if (item.topic === "monitor.incident") return monitorTitle(item.payload,t);
   if (item.topic === "certificate.expiry")
     return t(item.status === "expired" ? "notice.expired" : "notice.expiry", {
       name: item.payload.name || "",
       days: item.payload.days ?? 0,
     });
   if (item.topic === "certificate.incident")
-    return t(item.payload.kind === "renew" ? "notice.renew" : "notice.deploy", {
+    return t(item.payload.kind === "verification" ? "notice.verification" : item.payload.kind === "renew" ? "notice.renew" : "notice.deploy", {
       name: [item.payload.name, item.payload.site].filter(Boolean).join(" / "),
     });
   if (item.topic === "certificate.status" && item.payload.kind === "renew")
@@ -97,7 +105,7 @@ function notificationTime(value: string, locale: string) {
   }).format(new Date(value));
 }
 
-export function NotificationCenter() {
+export function NotificationCenter({ workspace = false }: { workspace?: boolean }) {
   const { locale, t } = useLocale();
   const router = useRouter();
   const [items, setItems] = useState<Notification[]>([]);
@@ -181,8 +189,17 @@ export function NotificationCenter() {
   function navigateFromDetail() {
     if (!selected) return;
     setSelected(null);
+    if (selected.topic === "takeover.review") {
+      router.push("/workspace/takeover#plan-" + selected.resourceId);
+      return;
+    }
+    if (selected.topic === "monitor.incident") {
+      router.push("/workspace/activity?incidentId=" + encodeURIComponent(selected.resourceId));
+      return;
+    }
     if (selected.topic === "execution.status") {
-      router.push("/executions");
+      const cert = selected.payload.certificateId;
+      router.push(workspace ? "/workspace/activity" + (cert ? "?certificateId=" + encodeURIComponent(cert) : "") : "/executions");
       return;
     }
     if (selected.topic === "verification.status") {
@@ -196,35 +213,39 @@ export function NotificationCenter() {
       return;
     }
     const certificateID = selected.payload.certificateId ?? selected.resourceId;
+    if (workspace) {
+      const query = new URLSearchParams({ selected: certificateID });
+      if (selected.payload.targetId) query.set("site", selected.payload.targetId);
+      router.push("/workspace?" + query);
+      return;
+    }
     router.push(`/certificates?selected=${encodeURIComponent(certificateID)}&mode=view`);
   }
 
   return (
     <>
       <Popover isOpen={isOpen} onOpenChange={setIsOpen}>
-        <Popover.Trigger className="notification-popover-trigger">
-          <Badge.Anchor className="notification-badge-anchor">
-            <Button
-              className="notification-trigger"
-              variant="ghost"
-              isIconOnly
-              aria-label={t("notification.title")}
+        <Badge.Anchor className="notification-badge-anchor">
+          <Button
+            className="notification-trigger"
+            variant="ghost"
+            isIconOnly
+            aria-label={t("notification.title")}
+          >
+            <Bell size={17} aria-hidden="true" />
+          </Button>
+          {unreadCount > 0 ? (
+            <Badge
+              color="danger"
+              placement="top-right"
+              size="sm"
+              variant="primary"
+              className="notification-badge"
             >
-              <Bell size={17} aria-hidden="true" />
-            </Button>
-            {unreadCount > 0 ? (
-              <Badge
-                color="danger"
-                placement="top-right"
-                size="sm"
-                variant="primary"
-                className="notification-badge"
-              >
-                <Badge.Label>{unreadCount > 99 ? "99+" : unreadCount}</Badge.Label>
-              </Badge>
-            ) : null}
-          </Badge.Anchor>
-        </Popover.Trigger>
+              <Badge.Label>{unreadCount > 99 ? "99+" : unreadCount}</Badge.Label>
+            </Badge>
+          ) : null}
+        </Badge.Anchor>
         <Popover.Content placement="bottom end" className="notification-popover">
           <Popover.Dialog>
             <div className="notification-popover-header">
@@ -280,12 +301,12 @@ export function NotificationCenter() {
                 </Checkbox.Content>
               </Checkbox>
             </div>
-            {loading ? <div className="notification-empty">{t("notification.loading")}</div> : null}
+            {loading ? <EmptyState className="notification-empty"><Spinner size="sm" />{t("notification.loading")}</EmptyState> : null}
             {!loading && items.length === 0 ? (
-              <div className="notification-empty">
+              <EmptyState className="notification-empty">
                 <BellRing size={18} />
                 <span>{query || unreadOnly ? t("notification.noResults") : t("notification.empty")}</span>
-              </div>
+              </EmptyState>
             ) : null}
             {!loading && items.length > 0 ? (
               <ListBox
@@ -370,7 +391,7 @@ export function NotificationCenter() {
                 ) : (
                   <FileKey2 size={16} />
                 )}
-                {selected.topic === "execution.status"
+                {selected.topic === "takeover.review" ? (locale==="en"?"Review plan":"查看接管计划") : selected.topic === "monitor.incident" ? (locale==="en"?"View incident":"查看告警") : selected.topic === "execution.status"
                   ? t("notification.openExecutions")
                   : selected.topic === "verification.status"
                     ? t("notification.openResource")

@@ -1,8 +1,10 @@
 "use client";
 
+import { Expandable } from "@/components/ui/expandable";
+import Link from "@/components/ui/app-link";
 import { useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Button, Input, ListBox, Select, Table, TextArea } from "@heroui/react";
+import { Button, Input, ListBox, Select, Table, TextArea, Alert, Form, Label, Card, EmptyState, Spinner } from "@heroui/react";
 import {
   CheckCircle2,
   CircleAlert,
@@ -138,6 +140,7 @@ export function CertificateList({
     const params = new URLSearchParams(searchParams.toString());
     params.delete("selected");
     params.delete("mode");
+    params.delete("section");
     router.replace(params.size ? `${pathname}?${params}` : pathname, { scroll: false });
   }
 
@@ -218,13 +221,13 @@ export function CertificateList({
           </div>
         </div>
         {error && !deleteTarget && !selected ? (
-          <div className="form-error" role="alert">
+          <Alert status="danger" className="form-error" role="alert"><Alert.Content>
             {error}
-          </div>
+          </Alert.Content></Alert>
         ) : null}
         <div className="certificate-compact">
           {paginatedCertificates.map((c) => (
-            <button className="flow-panel" key={c.id} onClick={() => open(c.id)}>
+            <Button variant="ghost" className="flow-panel" key={c.id} onPress={() => open(c.id)}>
               <span className="flow-heading">
                 <strong>{c.name}</strong>
                 <StatusTag status={c.status} />
@@ -251,7 +254,7 @@ export function CertificateList({
               {c.lastError ? (
                 <small className="table-error">{translateErrorCode(c.lastErrorCode, c.lastError, t)}</small>
               ) : null}
-            </button>
+            </Button>
           ))}
         </div>
         <div className="certificate-desktop">
@@ -272,9 +275,9 @@ export function CertificateList({
                   {paginatedCertificates.map((certificate) => (
                     <Table.Row key={certificate.id}>
                       <Table.Cell>
-                        <button className="flow-link" onClick={() => open(certificate.id)}>
+                        <Button variant="ghost" className="flow-link" onPress={() => open(certificate.id)}>
                           {certificate.name}
-                        </button>
+                        </Button>
                       </Table.Cell>
                       <Table.Cell>
                         <span className="domain-list" title={certificate.domains.join(", ")}>
@@ -460,7 +463,7 @@ export function CertificateList({
               error={error}
             />
           ) : (
-            <div className="empty-state">{zh ? "正在加载证书配置。" : "Loading certificate\u2026"}</div>
+            <EmptyState className="empty-state"><Spinner size="sm" />{zh ? "正在加载证书配置。" : "Loading certificate\u2026"}</EmptyState>
           )
         ) : null}
         {selected && mode !== "manual-validation" && mode !== "edit" ? (
@@ -547,9 +550,9 @@ export function CertificateList({
             : "The new certificate will replace the current version and sync to automated sites and cloud services."}
         </p>
         {error ? (
-          <div className="form-error" role="alert">
+          <Alert status="danger" className="form-error" role="alert"><Alert.Content>
             {error}
-          </div>
+          </Alert.Content></Alert>
         ) : null}
       </ResourceModal>
       <ResourceModal
@@ -577,9 +580,9 @@ export function CertificateList({
             : "Disable auto-renewal, unlink sites and remove linked tasks first. Installed certificates will remain in place."}
         </p>
         {error ? (
-          <div className="form-error" role="alert">
+          <Alert status="danger" className="form-error" role="alert"><Alert.Content>
             {error}
-          </div>
+          </Alert.Content></Alert>
         ) : null}
       </ResourceModal>
     </>
@@ -730,10 +733,10 @@ function CertificateEditPanel({
   }
 
   return (
-    <form id="certificate-edit-form" className="drawer-form" onSubmit={submit}>
+    <Form id="certificate-edit-form" className="drawer-form" onSubmit={submit}>
       <div className="field-grid">
         <div className="field field-wide">
-          <label htmlFor="certificate-edit-name">{zh ? "名称" : "Name"}</label>
+          <Label htmlFor="certificate-edit-name">{zh ? "名称" : "Name"}</Label>
           <Input
             id="certificate-edit-name"
             value={name}
@@ -742,7 +745,7 @@ function CertificateEditPanel({
           />
         </div>
         <div className="field field-wide">
-          <label htmlFor="certificate-edit-domains">{zh ? "域名与 SAN" : "Domains and SANs"}</label>
+          <Label htmlFor="certificate-edit-domains">{zh ? "域名与 SAN" : "Domains and SANs"}</Label>
           <TextArea
             id="certificate-edit-domains"
             value={domainsText}
@@ -756,7 +759,7 @@ function CertificateEditPanel({
           </span>
         </div>
         <div className="field">
-          <label>{zh ? "密钥算法" : "Key algorithm"}</label>
+          <Label>{zh ? "密钥算法" : "Key algorithm"}</Label>
           <Select
             selectedKey={keyAlgorithm}
             onSelectionChange={(key) => setKeyAlgorithm(String(key))}
@@ -776,7 +779,7 @@ function CertificateEditPanel({
           </Select>
         </div>
         <div className="field">
-          <label>{zh ? "提前续期天数" : "Days before expiry"}</label>
+          <Label>{zh ? "提前续期天数" : "Days before expiry"}</Label>
           <Input
             type="number"
             min={1}
@@ -786,7 +789,7 @@ function CertificateEditPanel({
           />
         </div>
         <div className="field">
-          <label>{zh ? "ACME 账户" : "ACME account"}</label>
+          <Label>{zh ? "ACME 账户" : "ACME account"}</Label>
           <Select
             selectedKey={acmeAccountId || null}
             onSelectionChange={(key) => setAcmeAccountId(String(key))}
@@ -807,7 +810,7 @@ function CertificateEditPanel({
           </Select>
         </div>
         <div className="field">
-          <label>{zh ? "DNS 账户" : "DNS account"}</label>
+          <Label>{zh ? "DNS 账户" : "DNS account"}</Label>
           <Select
             selectedKey={dnsAccountId || null}
             isDisabled={validationMode === "manual"}
@@ -829,7 +832,7 @@ function CertificateEditPanel({
           </Select>
         </div>
         <div className="field field-wide">
-          <label>{zh ? "DNS-01 验证方式" : "DNS-01 verification"}</label>
+          <Label>{zh ? "DNS-01 验证方式" : "DNS-01 verification"}</Label>
           <Select
             selectedKey={validationMode}
             onSelectionChange={(key) => setValidationMode(String(key))}
@@ -848,11 +851,11 @@ function CertificateEditPanel({
         </div>
       </div>
       {validationError || error ? (
-        <div className="form-error" role="alert">
+        <Alert status="danger" className="form-error" role="alert"><Alert.Content>
           {validationError || error}
-        </div>
+        </Alert.Content></Alert>
       ) : null}
-    </form>
+    </Form>
   );
 }
 
@@ -912,13 +915,13 @@ function ManualValidationPanel({ certificateId }: { certificateId: string }) {
 
   if (error)
     return (
-      <div className="form-error" role="alert">
+      <Alert status="danger" className="form-error" role="alert"><Alert.Content>
         {error}
-      </div>
+      </Alert.Content></Alert>
     );
   if (!challenge)
     return (
-      <div className="empty-state">{zh ? "正在加载验证记录。" : "Loading validation records\u2026"}</div>
+      <EmptyState className="empty-state"><Spinner size="sm" />{zh ? "正在加载验证记录。" : "Loading validation records\u2026"}</EmptyState>
     );
   return (
     <div className="manual-validation">
@@ -1035,6 +1038,7 @@ function CertificateOverview({
   certificate: Certificate;
   targets: DeploymentTarget[];
 }) {
+  const showVersions = useSearchParams().get("section") === "versions";
   const [revision, reload] = useState(0);
   const router = useRouter();
   const { locale, t } = useLocale();
@@ -1076,6 +1080,9 @@ function CertificateOverview({
   }, [relations, revision, certificate.status, router]);
   return (
     <div className="certificate-detail">
+      <Link className="flow-link" href={"/workspace?selected=" + certificate.id}>
+        {zh ? "在证书托管中查看" : "Open in workspace"} →
+      </Link>
       {relations ? (
         <Lifecycle
           versions={versions}
@@ -1164,20 +1171,20 @@ function CertificateOverview({
         </div>
       </dl>
       {certificate.lastError ? (
-        <div className="form-error" role="alert">
+        <Alert status="danger" className="form-error" role="alert"><Alert.Content>
           {translateErrorCode(certificate.lastErrorCode, certificate.lastError, t)}
-        </div>
+        </Alert.Content></Alert>
       ) : null}
       {loadError ? (
-        <div className="form-error" role="alert">
+        <Alert status="danger" className="form-error" role="alert"><Alert.Content>
           {zh ? "无法加载版本与关联资源" : "Unable to load versions and resources"} · {loadError}
-        </div>
+        </Alert.Content></Alert>
       ) : null}
-      <details className="flow-stack">
-        <summary>{locale === "zh-CN" ? "版本历史与关联资源" : "Version history and resources"}</summary>
+      <Expandable className="flow-stack" open={showVersions} title={locale === "zh-CN" ? "版本历史与关联资源" : "Version history and resources"}>
+
         <CertificateVersionHistory versions={versions} />
         <CertificateRelationSummary relations={relations} />
-      </details>
+      </Expandable>
     </div>
   );
 }
@@ -1199,11 +1206,12 @@ function CertificateVersionHistory({ versions }: { versions: CertificateVersion[
         </div>
       </div>
       {versions === null ? (
-        <div className="certificate-inline-loading">
+        <div className="certificate-inline-loading" role="status">
+          <Spinner size="sm" />
           {zh ? "正在加载版本历史。" : "Loading version history\u2026"}
         </div>
       ) : versions.length === 0 ? (
-        <div className="certificate-inline-empty">{zh ? "尚无已签发版本。" : "No versions issued yet."}</div>
+        <EmptyState className="certificate-inline-empty">{zh ? "尚无已签发版本。" : "No versions issued yet."}</EmptyState>
       ) : (
         <Table>
           <Table.ScrollContainer>
@@ -1268,7 +1276,8 @@ function CertificateRelationSummary({ relations }: { relations: CertificateRelat
         </div>
       </div>
       {relations === null ? (
-        <div className="certificate-inline-loading">
+        <div className="certificate-inline-loading" role="status">
+          <Spinner size="sm" />
           {zh ? "正在加载关联资源。" : "Loading resources\u2026"}
         </div>
       ) : (
@@ -1329,13 +1338,13 @@ function RelationCard({
   const { locale } = useLocale();
   const zh = locale === "zh-CN";
   return (
-    <div className="certificate-relation-card">
+    <Card className="certificate-relation-card">
       <span>{title}</span>
       <strong>
         {resource ? resource.name : count === undefined ? empty : zh ? `${count} 个` : `${count}`}
       </strong>
       <small>{resource ? resource.status : detail}</small>
-    </div>
+    </Card>
   );
 }
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Button, Checkbox, Dropdown, Input, ListBox, Select, Table } from "@heroui/react";
+import { Button, Checkbox, Dropdown, Input, ListBox, Select, Table, Alert, Form, Label } from "@heroui/react";
 import { AlertTriangle, Play, Plus, RefreshCw, RotateCw, Search, Trash2 } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { StatusTag } from "@/components/ui/status-tag";
@@ -509,9 +509,9 @@ export function DeploymentManager({
   return (
     <div className="configuration-layout">
       {error ? (
-        <div className="form-error" role="alert">
+        <Alert status="danger" className="form-error" role="alert"><Alert.Content>
           {error}
-        </div>
+        </Alert.Content></Alert>
       ) : null}
       <div className="automation-actions">
         <div className="resource-operation-bar">
@@ -643,10 +643,10 @@ export function DeploymentManager({
         headerIcon={<RotateCw size={20} />}
         size="wide"
       >
-        <form className="drawer-form" onSubmit={createAutomation}>
+        <Form className="drawer-form" onSubmit={createAutomation}>
           <div className="field-grid">
             <div className="field field-wide">
-              <label htmlFor="automation-name">{zh ? "任务名称" : "Task name"}</label>
+              <Label htmlFor="automation-name">{zh ? "任务名称" : "Task name"}</Label>
               <Input
                 id="automation-name"
                 value={taskName}
@@ -655,7 +655,7 @@ export function DeploymentManager({
               />
             </div>
             <div className="field">
-              <label htmlFor="automation-certificate">{zh ? "证书" : "Certificate"}</label>
+              <Label htmlFor="automation-certificate">{zh ? "证书" : "Certificate"}</Label>
               <Select
                 id="automation-certificate"
                 selectedKey={certificateId || null}
@@ -681,7 +681,7 @@ export function DeploymentManager({
               </Select>
             </div>
             <div className="field">
-              <label htmlFor="automation-interval">
+              <Label htmlFor="automation-interval">
                 {actionType === "renew_certificate"
                   ? zh
                     ? "检查周期"
@@ -689,7 +689,7 @@ export function DeploymentManager({
                   : zh
                     ? "同步周期"
                     : "Sync interval"}
-              </label>
+              </Label>
               <Select
                 id="automation-interval"
                 selectedKey={intervalMinutes}
@@ -720,7 +720,7 @@ export function DeploymentManager({
             </div>
             {actionType === "upload_ssl" ? (
               <div className="field field-wide">
-                <label htmlFor="upload-credential">{zh ? "阿里云凭证" : "Aliyun credential"}</label>
+                <Label htmlFor="upload-credential">{zh ? "阿里云凭证" : "Aliyun credential"}</Label>
                 <Select
                   id="upload-credential"
                   selectedKey={uploadCredentialID || null}
@@ -849,9 +849,9 @@ export function DeploymentManager({
                     ) : (
                       <>
                         <div className="field">
-                          <label htmlFor="automation-alb-credential">
+                          <Label htmlFor="automation-alb-credential">
                             {zh ? "云凭证" : "Cloud credential"}
-                          </label>
+                          </Label>
                           <Select
                             id="automation-alb-credential"
                             selectedKey={credentialId || null}
@@ -873,7 +873,7 @@ export function DeploymentManager({
                           </Select>
                         </div>
                         <div className="field">
-                          <label htmlFor="automation-alb-region">{zh ? "地域" : "Region"}</label>
+                          <Label htmlFor="automation-alb-region">{zh ? "地域" : "Region"}</Label>
                           <Select
                             id="automation-alb-region"
                             selectedKey={regionId || null}
@@ -904,7 +904,7 @@ export function DeploymentManager({
                           </Select>
                         </div>
                         <div className="field">
-                          <label htmlFor="automation-alb-load-balancer">ALB</label>
+                          <Label htmlFor="automation-alb-load-balancer">ALB</Label>
                           <Select
                             id="automation-alb-load-balancer"
                             selectedKey={loadBalancerId || null}
@@ -935,9 +935,9 @@ export function DeploymentManager({
                           </Select>
                         </div>
                         <div className="field">
-                          <label htmlFor="automation-alb-listener">
+                          <Label htmlFor="automation-alb-listener">
                             HTTPS / QUIC {zh ? "监听器" : "HTTPS / QUIC listener"}
-                          </label>
+                          </Label>
                           <Select
                             id="automation-alb-listener"
                             selectedKey={listenerId || null}
@@ -1001,7 +1001,11 @@ export function DeploymentManager({
               </Checkbox>
             </div>
           </div>
-          {error ? <div className="form-error">{error}</div> : null}
+          {error ? (
+            <Alert status="danger" className="form-error" role="alert">
+              <Alert.Content>{error}</Alert.Content>
+            </Alert>
+          ) : null}
           <div className="form-actions">
             <ModalCancelButton onPress={closeAutomationEditor} />
             <Button type="submit" variant="primary" isDisabled={pending}>
@@ -1009,7 +1013,7 @@ export function DeploymentManager({
               {pending ? (zh ? "正在保存" : "Saving…") : zh ? "保存任务" : "Save task"}
             </Button>
           </div>
-        </form>
+        </Form>
       </ResourceModal>
       <ResourceModal
         isOpen={Boolean(automationDetail)}
@@ -1287,9 +1291,9 @@ export function DeploymentManager({
               ) : null}
             </dl>
             {error ? (
-              <div className="form-error" role="alert">
+              <Alert status="danger" className="form-error" role="alert"><Alert.Content>
                 {error}
-              </div>
+              </Alert.Content></Alert>
             ) : null}
           </div>
         ) : null}

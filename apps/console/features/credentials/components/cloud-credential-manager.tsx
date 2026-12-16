@@ -2,18 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import {
-  Button,
-  Input,
-  Label,
-  ListBox,
-  Modal,
-  Select,
-  Surface,
-  Table,
-  TextArea,
-  TextField,
-} from "@heroui/react";
+import { Button, Input, Label, ListBox, Modal, Select, Surface, Table, TextArea, TextField, Alert, Form } from "@heroui/react";
 import { KeyRound, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
 import { ApiError } from "@/lib/api-error";
 import { apiRequest } from "@/lib/api-client";
@@ -205,9 +194,9 @@ export function CloudCredentialManager({ credentials }: { credentials: CloudCred
         </div>
       </div>
       {error && !formTarget && !deleteTarget ? (
-        <div className="form-error" role="alert">
+        <Alert status="danger" className="form-error" role="alert"><Alert.Content>
           {error}
-        </div>
+        </Alert.Content></Alert>
       ) : null}
       <Table className="table-pinned-columns">
         <Table.ScrollContainer>
@@ -373,8 +362,7 @@ function CloudCredentialFormModal({
   }
 
   return (
-    <Modal isOpen={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <Modal.Backdrop>
+    <Modal.Backdrop isOpen={isOpen} onOpenChange={(open) => !open && onClose()}>
         <Modal.Container placement="auto" scroll="inside" size="lg">
           <Modal.Dialog>
             <Modal.CloseTrigger aria-label={t("dns.close")} />
@@ -389,7 +377,7 @@ function CloudCredentialFormModal({
             </Modal.Header>
             <Modal.Body className="p-6">
               <Surface variant="default">
-                <form id="cloud-credential-form" className="flex flex-col gap-4" onSubmit={submit}>
+                <Form id="cloud-credential-form" className="flex flex-col gap-4" onSubmit={submit}>
                   <TextField className="w-full" name="name" defaultValue={credential?.name ?? ""} isRequired>
                     <Label>{t("common.name")}</Label>
                     <Input placeholder={t("cloud.namePlaceholder")} autoComplete="off" />
@@ -452,11 +440,11 @@ function CloudCredentialFormModal({
                     </>
                   )}
                   {error ? (
-                    <div className="form-error" role="alert">
+                    <Alert status="danger" className="form-error" role="alert"><Alert.Content>
                       {error}
-                    </div>
+                    </Alert.Content></Alert>
                   ) : null}
-                </form>
+                </Form>
               </Surface>
             </Modal.Body>
             <Modal.Footer>
@@ -470,7 +458,6 @@ function CloudCredentialFormModal({
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>
-    </Modal>
   );
 }
 
@@ -489,8 +476,7 @@ function DeleteCredentialModal({
 }) {
   const { t } = useLocale();
   return (
-    <Modal isOpen={Boolean(credential)} onOpenChange={(open) => !open && onClose()}>
-      <Modal.Backdrop>
+    <Modal.Backdrop isOpen={Boolean(credential)} onOpenChange={(open) => !open && onClose()}>
         <Modal.Container placement="auto">
           <Modal.Dialog>
             <Modal.CloseTrigger aria-label={t("dns.close")} />
@@ -506,9 +492,9 @@ function DeleteCredentialModal({
             <Modal.Body className="p-6">
               <p className="text-sm leading-5 text-muted">{t("cloud.deleteHint")}</p>
               {error ? (
-                <div className="form-error mt-4" role="alert">
+                <Alert status="danger" className="form-error mt-4" role="alert"><Alert.Content>
                   {error}
-                </div>
+                </Alert.Content></Alert>
               ) : null}
             </Modal.Body>
             <Modal.Footer>
@@ -522,7 +508,6 @@ function DeleteCredentialModal({
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>
-    </Modal>
   );
 }
 
@@ -535,8 +520,7 @@ function CredentialDetailsModal({
 }) {
   const { locale, t } = useLocale();
   return (
-    <Modal isOpen={Boolean(credential)} onOpenChange={(open) => !open && onClose()}>
-      <Modal.Backdrop>
+    <Modal.Backdrop isOpen={Boolean(credential)} onOpenChange={(open) => !open && onClose()}>
         <Modal.Container placement="auto" scroll="inside" size="lg">
           <Modal.Dialog>
             <Modal.CloseTrigger aria-label={t("dns.close")} />
@@ -613,7 +597,6 @@ function CredentialDetailsModal({
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>
-    </Modal>
   );
 }
 

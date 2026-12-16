@@ -395,3 +395,166 @@ export function getAutomations(scope?: "mine") {
   });
 }
 import { cookies } from "next/headers";
+
+export type WorkspaceSite = Pick<
+  DeploymentTarget,
+  | "id"
+  | "name"
+  | "hostname"
+  | "autoDeploy"
+  | "syncStatus"
+  | "verification"
+  | "deployedAt"
+  | "installedUntil"
+  | "checkedAt"
+  | "errorCode"
+> & {
+  paused: boolean;
+  check: SiteCheck | null;
+  direct: boolean;
+  advanced: boolean;
+  listener: string;
+  region: string;
+  lastError: string;
+};
+export type WorkspaceCertificate = Pick<
+  Certificate,
+  "id" | "name" | "domains" | "status" | "keyAlgorithm" | "validationMode" | "notAfter" | "lastError"
+> & {
+  errorCode: string;
+  notBefore: string | null;
+  renewBeforeDays: number;
+  nextCheck: string | null;
+  waitingDNS: boolean;
+  attention: boolean;
+  expiring: boolean;
+  canManage: boolean;
+  incidentId: string;
+  advancedRenewal: boolean;
+  sites: WorkspaceSite[];
+};
+export type WorkspaceSnapshot = {
+  asOf: string;
+  page: number;
+  pageSize: number;
+  counts: { all: number; attention: number; expiring: number };
+  data: WorkspaceCertificate[];
+};
+export function getWorkspace(params: URLSearchParams) {
+  return apiGet<WorkspaceSnapshot | null>("/workspace?" + params, null);
+}
+
+export type WorkspaceActivity = {
+  id: string;
+  certificateId: string;
+  certificate: string;
+  targetId: string;
+  site: string;
+  kind: string;
+  status: string;
+  attempt: number;
+  nextRun: string;
+  updatedAt: string;
+  errorCode: string;
+  message: string;
+};
+
+export function getWorkspaceActivity(params: URLSearchParams) {
+  return apiGet<{ data: WorkspaceActivity[] }>("/workspace/activity?" + params, { data: [] });
+}
+
+export type Monitoring = {
+  heartbeat: string | null;
+  worker: string | null;
+  leased: number;
+  oldestDueSeconds: number;
+  stages: null | {
+    stage: string;
+    startedAt: string | null;
+    finishedAt: string | null;
+    succeededAt: string | null;
+    failures: number;
+    affected: number;
+    errorCode: string;
+  }[];
+  incidents: {
+    id: string;
+    kind: string;
+    component: string;
+    name: string;
+    severity: string;
+    certificateId: string;
+    openedAt: string;
+    closedAt: string | null;
+    resolution: string;
+  }[];
+};
+
+export function getMonitoring(params: URLSearchParams) {
+  return apiGet<Monitoring | null>("/workspace/monitor?" + params, null);
+}
+
+export type CheckLayer = {
+  status: string;
+  total: number;
+  matched: number;
+  addresses: null | {address:string;status:string;fingerprint?:string;until?:string}[];
+};
+export type SiteCheck = {
+  mode: string;
+  pending: boolean;
+  expired: boolean;
+  checked: string|null;
+  next: string|null;
+  report: null | {binding:string; origin:CheckLayer; public:CheckLayer};
+};
+
+export type DiscoveredListener = {
+  id: string;
+  balancer: string;
+  name: string;
+  port: number;
+  protocol: string;
+  status: string;
+  missing?: number;
+  occupied?: boolean;
+};
+export type TakeoverPlan = {
+  results?: Record<string, { observed: string; blocked: boolean; switched: boolean }>;
+  id: string;
+  digest: string;
+  state: string;
+  expires: string;
+  next: string | null;
+  cert: string;
+  spec: {
+    region: string;
+    credential: string;
+    account: string;
+    mode: string;
+    host: string;
+    start: string | null;
+    reuse: string;
+    repair: boolean;
+    input: { domains: string[]; name: string };
+    sites: (DiscoveredListener & {
+      domains: string[] | null;
+      fingerprint: string;
+      until: string | null;
+      default: string;
+    })[];
+  };
+};
+export type LegacyBinding = {
+  cert: string;
+  name: string;
+  listener: string;
+  site: string;
+  task: string;
+  enabled: boolean;
+  minutes: number;
+  conflict: boolean;
+};
+export function getTakeovers() {
+  return apiGet<{ data: TakeoverPlan[]; legacy: LegacyBinding[] }>("/takeovers", { data: [], legacy: [] });
+}

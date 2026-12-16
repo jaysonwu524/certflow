@@ -1,7 +1,8 @@
 "use client";
 
+import { SelectField } from "@/components/ui/select-field";
 import { useEffect, useState } from "react";
-import { Button } from "@heroui/react";
+import { Button, Alert, Form, Input, TextField, Label, ListBox, Switch, Spinner } from "@heroui/react";
 import { Mail, Save, Send } from "lucide-react";
 import { useLocale } from "@/components/providers/locale-provider";
 import { apiRequest } from "@/lib/api-client";
@@ -97,14 +98,19 @@ export default function SettingsPage() {
   }
   if (!loaded)
     return error ? (
-      <div role="alert" className="form-error">
-        {error === "load" ? (zh ? "无法读取邮件设置。" : "Unable to load mail settings.") : error}
-      </div>
+      <Alert status="danger" role="alert" className="form-error">
+        <Alert.Content>
+          {error === "load" ? (zh ? "无法读取邮件设置。" : "Unable to load mail settings.") : error}
+        </Alert.Content>
+      </Alert>
     ) : (
-      <div role="status">{zh ? "正在加载设置…" : "Loading settings…"}</div>
+      <div role="status">
+        <Spinner size="sm" />
+        {zh ? "正在加载设置…" : "Loading settings…"}
+      </div>
     );
   return (
-    <form
+    <Form
       className="flow-panel flow-stack settings-form"
       onSubmit={(event) => {
         event.preventDefault();
@@ -121,18 +127,19 @@ export default function SettingsPage() {
           : "Passwords are encrypted and never displayed. Test emails use saved settings."}
       </p>
       <div className="field-grid">
-        <label className="field">
-          <span>{zh ? "SMTP 主机" : "SMTP host"}</span>
-          <input
+        <TextField className="field" isRequired>
+          <Label>{zh ? "SMTP 主机" : "SMTP host"}</Label>
+          <Input
             value={settings.host}
             onChange={(event) => update("host", event.target.value)}
-            required
+
             placeholder="smtp.feishu.cn"
           />
-        </label>
-        <label className="field">
-          <span>{zh ? "连接端口" : "Connection port"}</span>
-          <input
+        </TextField>
+        <div className="field">
+          <Label htmlFor="smtp-port">{zh ? "连接端口" : "Connection port"}</Label>
+          <Input
+            id="smtp-port"
             value={settings.port}
             onChange={(event) => update("port", Number(event.target.value))}
             type="number"
@@ -140,53 +147,57 @@ export default function SettingsPage() {
             max="65535"
             required
           />
-        </label>
-        <label className="field">
-          <span>{zh ? "用户名" : "Username"}</span>
-          <input
-            value={settings.username}
-            onChange={(event) => update("username", event.target.value)}
-            autoComplete="username"
-            required={settings.auth}
-          />
-        </label>
-        <label className="field">
-          <span>{zh ? "密码" : "Password"}</span>
-          <input
+        </div>
+        <TextField className="field" isRequired={settings.auth} autoComplete="username">
+          <Label>{zh ? "用户名" : "Username"}</Label>
+          <Input value={settings.username} onChange={(event) => update("username", event.target.value)} />
+        </TextField>
+        <TextField className="field" type="password" autoComplete="new-password">
+          <Label>{zh ? "密码" : "Password"}</Label>
+          <Input
             value={settings.password}
             onChange={(event) => update("password", event.target.value)}
-            type="password"
-            autoComplete="new-password"
+
             placeholder={zh ? "留空保留已保存的密码" : "Leave blank to keep saved password"}
           />
-        </label>
-        <label className="field">
-          <span>{zh ? "发件邮箱（可选）" : "Sender email (optional)"}</span>
-          <input
+        </TextField>
+        <TextField className="field" type="email">
+          <Label>{zh ? "发件邮箱（可选）" : "Sender email (optional)"}</Label>
+          <Input
             value={settings.fromEmail}
             onChange={(event) => update("fromEmail", event.target.value)}
-            type="email"
+
             placeholder={zh ? "默认使用用户名" : "Defaults to username"}
           />
-        </label>
-        <label className="field">
-          <span>{zh ? "发件人名称" : "Sender name"}</span>
-          <input value={settings.fromName} onChange={(event) => update("fromName", event.target.value)} />
-        </label>
-        <label className="field">
-          <span>{zh ? "加密类型" : "Encryption"}</span>
-          <select
+        </TextField>
+        <TextField className="field">
+          <Label>{zh ? "发件人名称" : "Sender name"}</Label>
+          <Input value={settings.fromName} onChange={(event) => update("fromName", event.target.value)} />
+        </TextField>
+        <div className="field">
+          <SelectField
             value={settings.encryptType}
-            onChange={(event) => updateEncryption(event.target.value as SMTPSettings["encryptType"])}
+            onChange={(value) => updateEncryption(value as SMTPSettings["encryptType"])}
+            label={zh ? "加密类型" : "Encryption"}
           >
-            <option value="SSL">{zh ? "SSL（隐式 TLS）" : "SSL (implicit TLS)"}</option>
-            <option value="STARTTLS">STARTTLS</option>
-            <option value="NONE">{zh ? "无加密" : "None"}</option>
-          </select>
-        </label>
-        <label className="field">
-          <span>{zh ? "加密端口" : "Encryption port"}</span>
-          <input
+            <ListBox.Item id="SSL" textValue={zh ? "SSL（隐式 TLS）" : "SSL (implicit TLS)"}>
+              {zh ? "SSL（隐式 TLS）" : "SSL (implicit TLS)"}
+              <ListBox.ItemIndicator />
+            </ListBox.Item>
+            <ListBox.Item id="STARTTLS" textValue="STARTTLS">
+              {"STARTTLS"}
+              <ListBox.ItemIndicator />
+            </ListBox.Item>
+            <ListBox.Item id="NONE" textValue={zh ? "无加密" : "None"}>
+              {zh ? "无加密" : "None"}
+              <ListBox.ItemIndicator />
+            </ListBox.Item>
+          </SelectField>
+        </div>
+        <div className="field">
+          <Label htmlFor="smtp-encryption-port">{zh ? "加密端口" : "Encryption port"}</Label>
+          <Input
+            id="smtp-encryption-port"
             value={settings.encryptPort}
             onChange={(event) => update("encryptPort", Number(event.target.value))}
             type="number"
@@ -194,27 +205,29 @@ export default function SettingsPage() {
             max="65535"
             required
           />
-        </label>
-        <label className="field field-wide">
-          <span className="checkbox-field">
-            <input
-              checked={settings.auth}
-              onChange={(event) => update("auth", event.target.checked)}
-              type="checkbox"
-            />{" "}
+        </div>
+        <Switch
+          className="field-wide"
+          isSelected={settings.auth}
+          onChange={(checked) => update("auth", checked)}
+        >
+          <Switch.Content>
+            <Switch.Control>
+              <Switch.Thumb />
+            </Switch.Control>{" "}
             {zh ? "启用 SMTP AUTH" : "Enable SMTP AUTH"}
-          </span>
-        </label>
+          </Switch.Content>
+        </Switch>
       </div>
       {message ? (
-        <div className="auth-message" role="status">
-          {message}
-        </div>
+        <Alert status="success" className="auth-message" role="status">
+          <Alert.Content>{message}</Alert.Content>
+        </Alert>
       ) : null}
       {error ? (
-        <div className="form-error" role="alert">
-          {error}
-        </div>
+        <Alert status="danger" className="form-error" role="alert">
+          <Alert.Content>{error}</Alert.Content>
+        </Alert>
       ) : null}
       <div className="form-actions">
         <Button type="button" variant="secondary" onPress={() => void submit("test")} isDisabled={!!pending}>
@@ -226,6 +239,6 @@ export default function SettingsPage() {
           {pending === "save" ? (zh ? "保存中…" : "Saving…") : zh ? "保存设置" : "Save settings"}
         </Button>
       </div>
-    </form>
+    </Form>
   );
 }

@@ -39,12 +39,27 @@ func TestCertificateLifecycle(t *testing.T) {
 		check(s.CreateDeploymentTarget(ctx, site, domain.CreateDeploymentTargetInput{Name: site, CloudCredentialID: cloud, ListenerID: site, Hostname: "example.org"}, "HTTPS"))
 	}
 	input := domain.CreateCertificateInput{Name: "example.org", Domains: []string{"example.org"}, AcmeAccountID: account, DefaultDNSAccountID: dns, KeyAlgorithm: "ecdsa_p256", RenewBeforeDays: 30, ValidationMode: "auto", AutoRenew: true, DeploymentTargetIDs: []string{sites[0], id.New()}}
+	input.RequestID = id.New()
 	if _, err = s.CreateCertificate(ctx, input); !errors.Is(err, ErrSiteUnavailable) {
 		t.Fatalf("invalid target: %v", err)
 	}
 	input.DeploymentTargetIDs = sites
-	cert, err := s.CreateCertificate(ctx, input)
-	check(err)
+	// The failed bind must release the key. Racing retries must share one order.
+	type submitted struct {
+		id  string
+		err error
+	}
+	results := make(chan submitted, 2)
+	for range 2 {
+		go func() { cert, err := s.CreateCertificate(ctx, input); results <- submitted{cert, err} }()
+	}
+	first, second := <-results, <-results
+	check(first.err)
+	check(second.err)
+	cert := first.id
+	if cert == "" || cert != second.id {
+		t.Fatal("concurrent submission created different orders")
+	}
 	relations, err := s.GetCertificateRelations(ctx, cert)
 	check(err)
 	if len(relations.Automations) != 1 || len(relations.Deployments) != 2 {
@@ -113,6 +128,7 @@ func TestCertificateLifecycle(t *testing.T) {
 		return v
 	}
 	v := issue(claim("issue"), 60)
+	t.Run("read only verification", func(t *testing.T) { testSiteChecks(t, s, ctx, cert, sites[0]) })
 	scan := func(want int) {
 		t.Helper()
 		exec("UPDATE automation_tasks SET next_run_at=now()")
@@ -166,6 +182,13 @@ func TestCertificateLifecycle(t *testing.T) {
 		t.Fatalf("legacy bindings not visible: %+v", list)
 	}
 	exec("UPDATE certificate_versions SET not_after=now()+interval '1 day'")
+	snapshot, err := s.Workspace(ctx, WorkspaceQuery{Search: sites[0], Filter: "expiring", Page: 1})
+	check(err)
+	if snapshot.Counts.Expiring != 1 || len(snapshot.Data) != 1 || snapshot.Data[0].NextCheck == nil ||
+		len(snapshot.Data[0].Sites) != 2 || snapshot.Data[0].RenewBeforeDays != 30 ||
+		snapshot.Data[0].Sites[0].Advanced == snapshot.Data[0].Sites[1].Advanced {
+		t.Fatalf("incomplete workspace: %+v", snapshot)
+	}
 	exec("UPDATE automation_tasks SET next_run_at=now()")
 	exec("ALTER TABLE jobs ADD CONSTRAINT force_renew_error CHECK(kind!='renew') NOT VALID")
 	n, err := s.QueueDueAutomationTasks(ctx)
@@ -178,6 +201,39 @@ func TestCertificateLifecycle(t *testing.T) {
 		t.Fatalf("incorrect legacy task: %+v", delivery)
 	}
 	complete(delivery)
+	// Older installations may contain both direct and scheduled links to the same site.
+	exec("INSERT INTO automation_task_targets(automation_task_id,deployment_target_id,position) VALUES($1,$2,2)", legacy, sites[1])
+	check(s.ChangeLifecycle(ctx, cert, "pause", sites[1]))
+	exec("UPDATE automation_tasks SET next_run_at=now() WHERE id=$1", legacy)
+	n, err = s.queueDueDeliveryAutomationTasks(ctx)
+	check(err)
+	if n != 1 {
+		t.Fatalf("paused site stopped its sibling: %d", n)
+	}
+	sibling := claim("deploy")
+	if sibling.DeploymentTargetID != sites[0] {
+		t.Fatal("queued paused site")
+	}
+	if !errors.Is(s.ChangeLifecycle(ctx, cert, "pause", sites[0]), ErrAutomationRunInProgress) {
+		t.Fatal("paused during deployment")
+	}
+	complete(sibling)
+	if n, err := s.QueuedJobCount(ctx); err != nil || n != 0 {
+		t.Fatalf("extra jobs: %d %v", n, err)
+	}
+	check(s.ChangeLifecycle(ctx, cert, "resume", sites[1]))
+	_, err = s.QueueAutomationRun(ctx, legacy)
+	check(err)
+	seen := map[string]bool{}
+	for range sites {
+		job := claim("deploy")
+		seen[job.DeploymentTargetID] = true
+		complete(job)
+	}
+	if len(seen) != 2 {
+		t.Fatal("restored task did not deliver both sites")
+	}
+	exec("DELETE FROM automation_task_targets WHERE automation_task_id=$1 AND deployment_target_id=$2", legacy, sites[1])
 	check(s.ChangeLifecycle(ctx, cert, "detach", sites[0]))
 	scan(1)
 	exec("UPDATE jobs SET status='waiting_user' WHERE kind='renew' AND status='queued'")
@@ -189,6 +245,16 @@ func TestCertificateLifecycle(t *testing.T) {
 	delay := time.Minute
 	_, err = s.FailJob(ctx, *retry, "test-worker", JobFailure{Code: "timeout", Message: "test"}, &delay)
 	check(err)
+	activity, err := s.WorkspaceActivity(ctx, cert, "", "")
+	check(err)
+	if len(activity) == 0 || activity[0].Status != "retry" {
+		t.Fatalf("missing retry: %+v", activity)
+	}
+	foreign, err := s.WorkspaceActivity(WithActor(ctx, Actor{ID: id.New(), Role: "user"}), cert, "", activity[0].ID)
+	check(err)
+	if len(foreign) != 0 {
+		t.Fatal("foreign job exposed")
+	}
 	check(s.ChangeLifecycle(ctx, cert, "disable", ""))
 	current, err := s.GetCertificate(ctx, cert)
 	check(err)
@@ -261,14 +327,36 @@ func TestMigrateV100Sites(t *testing.T) {
 	exec(`INSERT INTO automation_tasks(id,name,certificate_id,action_type,interval_minutes,owner_user_id)
 	 VALUES($1,'existing',$2,'deploy_alb',120,$3)`, task, cert, user)
 	exec(`INSERT INTO automation_task_targets(automation_task_id,deployment_target_id) VALUES($1,$2)`, task, auto)
+	inactive := id.New()
+	exec(`INSERT INTO automation_tasks(id,name,certificate_id,action_type,interval_minutes,owner_user_id,enabled)
+ VALUES($1,'paused',$2,'deploy_alb',360,$3,false)`, inactive, cert, user)
+	exec(`INSERT INTO automation_task_targets(automation_task_id,deployment_target_id) VALUES($1,$2)`, inactive, manual)
 	for range 2 {
 		if err := s.Migrate(ctx, dsn); err != nil {
 			t.Fatal(err)
 		}
 	}
 	ctx = WithActor(ctx, Actor{ID: user, Role: "user"})
+	report, err := s.CompatibilityReport(ctx)
+	if err != nil || len(report) != 3 {
+		t.Fatalf("legacy report: %+v %v", report, err)
+	}
+	expected := map[string]LegacyBinding{
+		"":       {Cert: cert, Name: "legacy", Site: manual, Listener: manual, Enabled: true},
+		task:     {Cert: cert, Name: "legacy", Site: auto, Listener: auto, Task: task, Minutes: 120, Enabled: true},
+		inactive: {Cert: cert, Name: "legacy", Site: manual, Listener: manual, Task: inactive, Minutes: 360},
+	}
+	for _, link := range report {
+		if link != expected[link.Task] {
+			t.Fatalf("unexpected policy: %+v", link)
+		}
+		delete(expected, link.Task)
+	}
+	if len(expected) > 0 {
+		t.Fatal(expected)
+	}
 	r, err := s.GetCertificateRelations(ctx, cert)
-	if err != nil || len(r.Automations) != 1 || r.Automations[0].ID != task || len(r.Deployments) != 2 {
+	if err != nil || len(r.Automations) != 2 || len(r.Deployments) != 2 {
 		t.Fatalf("upgrade changed bindings: %+v %v", r, err)
 	}
 	for _, d := range r.Deployments {
@@ -277,10 +365,38 @@ func TestMigrateV100Sites(t *testing.T) {
 		}
 	}
 	other := WithActor(ctx, Actor{ID: id.New(), Role: "user"})
+	if foreign, err := s.CompatibilityReport(other); err != nil || len(foreign) > 0 {
+		t.Fatal("foreign report visible", err)
+	}
 	if visible, err := s.ListCertificates(other); err != nil || len(visible) != 0 {
 		t.Fatalf("owner isolation lost: %+v %v", visible, err)
 	}
+	exec(`INSERT INTO certificates(id,name,key_algorithm,challenge_type,status,owner_user_id)
+ SELECT gen_random_uuid(),'extra-'||i,'ecdsa_p256','dns_01','failed',$1 FROM generate_series(1,21) i`, user)
+	admin := WithActor(ctx, Actor{ID: id.New(), Role: "admin"})
+	for _, scope := range []context.Context{other, WithOwnerScope(admin, actorID(admin))} {
+		result, err := s.Workspace(scope, WorkspaceQuery{Page: 1, Selected: cert})
+		if err != nil || result.Counts.All != 0 || len(result.Data) != 0 {
+			t.Fatalf("workspace isolation: %+v %v", result, err)
+		}
+	}
+	result, err := s.Workspace(admin, WorkspaceQuery{Page: 1, Selected: cert})
+	if err != nil || result.Counts.All != 22 || result.Counts.Attention != 21 || result.Page != 2 || len(result.Data) != 2 || result.Data[1].ID != cert {
+		t.Fatalf("selection across pages: %+v %v", result, err)
+	}
+	result, err = s.Workspace(ctx, WorkspaceQuery{Page: 1, Search: "LEGACY"})
+	if err != nil || len(result.Data) != 1 || len(result.Data[0].Sites) != 2 {
+		t.Fatalf("search: %+v %v", result, err)
+	}
 	if err := s.ChangeLifecycle(other, cert, "detach", auto); err == nil {
 		t.Fatal("different owner detached site")
+	}
+}
+
+func TestSiteCoverage(t *testing.T) {
+	for host, want := range map[string]bool{"example.org": false, "api.EXAMPLE.org.": true, "x.api.example.org": false, "other.org": false} {
+		if CoversSite([]string{"*.example.org"}, host) != want {
+			t.Errorf("unexpected coverage for %s", host)
+		}
 	}
 }

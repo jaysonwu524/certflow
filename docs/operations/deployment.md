@@ -2,12 +2,14 @@
 
 CertFlow 的 CI 与生产运行分离：GitHub Actions 只测试并发布 Docker 镜像到 GHCR；生产服务器由运维人员手动拉取已验证镜像并重建容器，不需要拉取业务源代码。
 
+从 v1.1.2 升级前请阅读 [2.0 兼容范围、备份和回退演练](./upgrade-v2.md)。
+
 ## 发布链路
 
 ```text
 push main
   -> GitHub Actions: Control Plane CI、Console CI（质量检查）
-打 v* Tag
+推送正式版或预发布版标签
   -> GitHub Actions: Control Plane test / vet、Console lint / build、Compose 校验
   -> GitHub Actions: 构建 Control Plane 与 Console 镜像
   -> GitHub Container Registry
@@ -23,7 +25,9 @@ ghcr.io/jaysonwu524/certflow-control-plane:v0.2.0
 ghcr.io/jaysonwu524/certflow-console:v0.2.0
 ```
 
-发布工作流还会将同一版本同步标记为 `latest`，方便试用；生产环境建议固定使用版本标签。只有已经位于 `main` 历史中的提交才能通过发布校验：
+候选版使用 `v2.0.0-rc.1` 这样的标签，预发布后缀支持 `alpha.N`、`beta.N` 和 `rc.N`。预发布只写入完整版本号，保持现有 `latest`。正式版使用 `vX.Y.Z`。发布工作流按摘要检查两个镜像的 linux/amd64 和 linux/arm64 清单，均通过后才依次更新正式版的两个 `latest`。这两次更新独立执行，部署前应核对 Actions 摘要并将两个镜像固定到同一版本。
+
+提交 PR 时通过缓存构建验证镜像。修改发布脚本时同时测试预发布规则与两套 Compose 配置。只有已经位于 `main` 历史中的提交才能通过发布校验。以下为正式版示例。
 
 ```bash
 git checkout main

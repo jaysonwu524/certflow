@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 export type Locale = "zh-CN" | "en";
 
 export const messages = {
+  "nav.workspace": { "zh-CN": "证书托管", en: "Workspace" },
   "nav.dashboard": { "zh-CN": "概览", en: "Overview" },
   "nav.resources": { "zh-CN": "基础资源", en: "Resources" },
   "nav.operations": { "zh-CN": "证书运维", en: "Certificate Operations" },
@@ -1101,9 +1102,21 @@ export const messages = {
   "certificate.expiredDays": { "zh-CN": "已过期 {days} 天", en: "Expired {days} days ago" },
   "certificate.expiresToday": { "zh-CN": "今天到期", en: "Expires today" },
   "certificate.daysRemaining": { "zh-CN": "剩余 {days} 天", en: "{days} days remaining" },
+  "status.escalated": { "zh-CN": "已升级", en: "Escalated" },
+  "monitor.scan": { "zh-CN": "扫描中断", en: "Scan interrupted" },
+  "monitor.worker": { "zh-CN": "执行队列积压", en: "Worker backlog" },
+  "monitor.channel": { "zh-CN": "通知投递异常", en: "Notification delivery failed" },
+  "monitor.overdue": { "zh-CN": "计划逾期", en: "Overdue policy" },
+  "monitor.renewalRisk": { "zh-CN": "续期风险", en: "Renewal at risk" },
+  "monitor.renewal": { "zh-CN": "证书续期", en: "Renewal" },
+  "monitor.delivery": { "zh-CN": "策略分发", en: "Delivery" },
+  "monitor.inspection": { "zh-CN": "网站巡检", en: "Inspection" },
+  "monitor.expiry": { "zh-CN": "临期提醒", en: "Expiry reminders" },
   "status.recovered": { "zh-CN": "已恢复", en: "Recovered" },
   "notice.expiry": { "zh-CN": "{name} 将在 {days} 天内到期", en: "{name} expires within {days} days" },
   "notice.expired": { "zh-CN": "{name} 已过期", en: "{name} has expired" },
+  "notice.takeover": { "zh-CN": "接管计划需复核 · {name}", en: "Review takeover · {name}" },
+  "notice.verification": { "zh-CN": "{name} · 网站验证", en: "{name} · Site verification" },
   "notice.renew": { "zh-CN": "{name} · 证书续签", en: "{name} · Renewal" },
   "notice.deploy": { "zh-CN": "{name} · 网站同步", en: "{name} · Site sync" },
   "site.invalid": {

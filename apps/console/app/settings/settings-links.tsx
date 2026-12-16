@@ -1,6 +1,7 @@
 "use client";
-import Link from "next/link";
-import { ChevronRight, Cloud, ShieldCheck, Cable, Mail, History, Workflow, UserCircle } from "lucide-react";
+import { Card } from "@heroui/react";
+import Link from "@/components/ui/app-link";
+import { ChevronRight, Cloud, ShieldCheck, Cable, Mail, History, Workflow, UserCircle, MessagesSquare, Globe, Server } from "lucide-react";
 import { useLocale } from "@/components/providers/locale-provider";
 
 export function SettingsLinks({ admin }: { admin: boolean }) {
@@ -22,6 +23,18 @@ export function SettingsLinks({ admin }: { admin: boolean }) {
           label: t("nav.credentials"),
           hint: t("section.credentials"),
         },
+        {
+          href: "/workspace/edges",
+          icon: Globe,
+          label: zh ? "阿里云证书部署" : "Aliyun certificate deployment",
+          hint: zh ? "管理 CDN、DCDN 和 OSS 自定义域名证书" : "Manage CDN, DCDN and OSS custom domain certificates",
+        },
+        {
+          href: "/settings/servers",
+          icon: Server,
+          label: zh ? "服务器" : "Servers",
+          hint: zh ? "管理 1Panel 网站与 Linux Agent 证书核验" : "Manage 1Panel websites and Linux agent TLS checks",
+        },
         { href: "/dns-accounts", icon: Cable, label: t("nav.dns"), hint: t("section.dns") },
         { href: "/acme-accounts", icon: ShieldCheck, label: t("nav.acme"), hint: t("section.acme") },
       ],
@@ -30,6 +43,12 @@ export function SettingsLinks({ admin }: { admin: boolean }) {
       title: zh ? "账户与通知" : "Account and notifications",
       items: [
         { href: "/profile", icon: UserCircle, label: t("account.profile"), hint: t("section.profile") },
+        {
+          href: "/settings/bots",
+          icon: MessagesSquare,
+          label: zh ? "群机器人通知" : "Chat notifications",
+          hint: zh ? "飞书、钉钉、企业微信及投递记录" : "Feishu, DingTalk, WeCom and delivery history",
+        },
         ...(admin
           ? [
               {
@@ -53,7 +72,7 @@ export function SettingsLinks({ admin }: { admin: boolean }) {
   return (
     <div className="flow-stack">
       {groups.map((group) => (
-        <section key={group.title} className="flow-panel">
+        <Card key={group.title} className="flow-panel">
           <h2>{group.title}</h2>
           {group.items.map(({ href, icon: Icon, label, hint }) => (
             <Link href={href} key={href} className="flow-row">
@@ -65,7 +84,7 @@ export function SettingsLinks({ admin }: { admin: boolean }) {
               <ChevronRight size={16} />
             </Link>
           ))}
-        </section>
+        </Card>
       ))}
     </div>
   );

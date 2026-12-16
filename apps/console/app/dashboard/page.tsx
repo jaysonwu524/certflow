@@ -1,3 +1,4 @@
+import { BusinessOverview } from "@/components/dashboard/business-overview";
 import { HealthOverview } from "@/components/dashboard/health-overview";
 import { DashboardAPIWarning } from "@/components/dashboard/dashboard-api-warning";
 import { DashboardViewTabs, type DashboardView } from "@/components/dashboard/dashboard-view-tabs";
@@ -20,7 +21,17 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
   const [params, userResult] = await Promise.all([searchParams, getCurrentUser()]);
   const isAdmin = userResult.data?.role === "admin" && !userResult.unavailable;
   const view: DashboardView =
-    isAdmin && (params.view === "mine" || params.view === "observability") ? params.view : "system";
+    isAdmin && (params.view === "operations" || params.view === "mine" || params.view === "observability")
+      ? params.view
+      : "system";
+
+  if (isAdmin && view === "operations") {
+    return (
+      <DashboardViewTabs view={view}>
+        <BusinessOverview />
+      </DashboardViewTabs>
+    );
+  }
 
   if (isAdmin && view === "observability") {
     const result = await getAdminObservability();

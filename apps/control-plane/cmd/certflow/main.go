@@ -54,6 +54,7 @@ func main() {
 	}
 
 	apiServer := httpapi.New(database, box, time.Duration(config.SessionTTL)*time.Hour, time.Duration(config.SessionIdle)*time.Minute)
+	apiServer.SetPanelWriteIDs(config.PanelWriteIDs)
 	aliyunrpc.SetObserver(apiServer.Metrics())
 	httpServer := &http.Server{
 		Addr:              config.Addr,
@@ -66,7 +67,9 @@ func main() {
 	worker.Register("issue", issuanceProcessor.Handle)
 	worker.Register("renew", issuanceProcessor.Handle)
 	worker.Register("upload", certupload.New(database, box).Handle)
-	worker.Register("deploy", deployment.New(database, box).Handle)
+	deployments := deployment.New(database, box)
+	worker.Register("deploy", deployments.Handle)
+	go deployments.RunChecks(ctx, logger)
 	renewalScheduler := renewal.New(database, logger, apiServer.Metrics())
 	workerDone := make(chan struct{})
 	go func() {
@@ -74,6 +77,11 @@ func main() {
 		worker.Run(ctx)
 	}()
 	go renewalScheduler.Run(ctx)
+	go apiServer.RunTakeovers(ctx, logger)
+	go apiServer.RunEdges(ctx, logger)
+	go apiServer.RunPanelDeliveries(ctx, logger)
+	go database.RunOperations(ctx, logger)
+	go apiServer.Metrics().Monitor(ctx, database, logger)
 	go apiServer.RunRealtime(ctx, logger)
 
 	go func() {

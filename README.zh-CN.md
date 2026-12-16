@@ -28,7 +28,7 @@
 | 自动化 | 已支持 | 证书续期、上传 SSL 证书管理、更新 ALB |
 | 通知 | 已支持 | SSE 状态推送、站内信、邮件、失败 Webhook |
 | 权限控制 | 已支持 | 管理员和用户角色、资源归属校验 |
-| 远程 Agent | 规划中 | 面向受管网络的独立执行面 |
+| [Linux Agent](apps/agent/README.md) | 只读试点 | 核验本机 TLS 证书指纹 |
 | 更多云厂商 / OIDC | 规划中 | 已预留扩展边界 |
 
 ## 架构概览
@@ -39,10 +39,10 @@ flowchart LR
   C --> P[Control Plane<br/>Go API + 调度器 + Worker]
   P --> DB[(PostgreSQL)]
   P --> E[ACME / DNS / 阿里云]
-  A[未来 Agent<br/>独立 Go 模块] -->|agent.v1 主动连接| P
+  A[Linux Agent<br/>独立 Go 模块] -->|agent.v1 主动连接| P
 ```
 
-Console 负责用户界面和同源 BFF。Control Plane 负责认证授权、证书签发、云操作、任务执行、通知和数据库迁移。未来 Agent 将独立部署，不能访问 Control Plane 数据库或导入其内部包。
+Console 负责用户界面和同源 BFF。Control Plane 负责认证授权、证书签发、云操作、任务执行、通知和数据库迁移。Linux Agent 独立运行，不能访问 Control Plane 数据库或导入其内部包。
 
 ## 三分钟快速开始
 
@@ -106,10 +106,10 @@ docker compose --env-file .env.production \
 
 ## 路线图
 
-- 面向私有网络和受管主机的独立远程 Agent
+- Linux Agent 的材料交付评审与独立 Nginx 部署试点
 - 更多 DNS、证书平台和负载均衡器提供商
 - OIDC / SSO 与更完整的组织级权限控制
-- 基于 OpenAPI 的客户端生成和 Agent 协议实现
+- 基于 OpenAPI 的客户端生成
 
 ## 社区与许可证
 

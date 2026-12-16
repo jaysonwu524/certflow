@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/mail"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -38,14 +39,19 @@ import (
 )
 
 type Server struct {
-	store       *store.Store
-	box         *cryptobox.Box
-	sessionTTL  time.Duration
-	sessionIdle time.Duration
-	realtime    *realtimeHub
-	metrics     *observability.Metrics
-	streamCtx   context.Context
-	stopStreams context.CancelFunc
+	panelWriteIDs  map[string]bool
+	panelRoots     *x509.CertPool
+	panelSample    func(context.Context, string, string, string) store.Layer
+	panelTransport http.RoundTripper
+	panelProbe     func(context.Context, string, string, string) bool
+	store          *store.Store
+	box            *cryptobox.Box
+	sessionTTL     time.Duration
+	sessionIdle    time.Duration
+	realtime       *realtimeHub
+	metrics        *observability.Metrics
+	streamCtx      context.Context
+	stopStreams    context.CancelFunc
 }
 
 type notificationReadRequest struct {
@@ -95,6 +101,7 @@ func (s *Server) Router() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	router.Get("/readyz", s.ready)
+	router.Post("/api/agent/v1", s.agentExchange)
 
 	router.Route("/api/v1/auth", func(auth chi.Router) {
 		auth.Post("/register/request-code", s.requestRegistrationCode)
@@ -114,6 +121,9 @@ func (s *Server) Router() http.Handler {
 		api.Get("/events", s.streamEvents)
 		api.Get("/notifications", s.listNotifications)
 		api.Post("/notifications/read", s.markNotificationsRead)
+		api.Get("/profile/bots", s.listBots)
+		api.Put("/profile/bots", s.saveBot)
+		api.Post("/profile/bots", s.testBot)
 		api.Get("/profile/webhook", s.getPersonalWebhook)
 		api.Put("/profile/webhook", s.updatePersonalWebhook)
 		api.Post("/profile/webhook/test", s.testPersonalWebhook)
@@ -121,6 +131,10 @@ func (s *Server) Router() http.Handler {
 		api.Post("/profile/sessions/revoke-others", s.revokeOtherProfileSessions)
 		api.Get("/dashboard", s.dashboard)
 		api.Get("/admin/dashboard", s.adminDashboard)
+		api.Get("/admin/operations", s.adminOperations)
+		api.Put("/admin/operations/cost", s.saveOperationsCost)
+		api.Get("/admin/operations/reviews", s.operationReviews)
+		api.Post("/admin/operations/reviews", s.operationReviews)
 		api.Get("/admin/observability", s.adminObservability)
 		api.Get("/cloud-credentials", s.listCloudCredentials)
 		api.Post("/cloud-credentials", s.createCloudCredential)
@@ -165,6 +179,22 @@ func (s *Server) Router() http.Handler {
 		api.Patch("/automations/{automationID}", s.updateAutomation)
 		api.Delete("/automations/{automationID}", s.deleteAutomation)
 		api.Post("/automations/{automationID}/run", s.runAutomation)
+		api.Get("/workspace", s.workspace)
+		api.Get("/panel-plans", s.listPanelPlans)
+		api.Post("/panel-plans", s.panelPlanAction)
+		api.Post("/panel-plans/{planID}", s.panelPlanAction)
+		api.Get("/agents", s.listAgents)
+		api.Post("/agents", s.agentAction)
+		api.Get("/panels", s.listPanels)
+		api.Post("/panels", s.panelAction)
+		api.Post("/panels/{panelID}", s.panelAction)
+		api.Get("/edges", s.listEdges)
+		api.Post("/edges", s.edgeAction)
+		api.Get("/takeovers", s.takeoverPlans)
+		api.Post("/takeovers", s.takeover)
+		api.Post("/certificates/{certificateID}/checks", s.requestSiteCheck)
+		api.Get("/workspace/monitor", s.workspaceMonitor)
+		api.Get("/workspace/activity", s.workspaceActivity)
 		api.Get("/certificates", s.listCertificates)
 		api.Post("/certificates", s.createCertificate)
 		api.Get("/certificates/{certificateID}", s.getCertificate)
@@ -1242,6 +1272,10 @@ func (s *Server) runAutomation(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "automation_run_in_progress", "automation task already has a queued or running batch")
 			return
 		}
+		if errors.Is(err, store.ErrSiteUnavailable) {
+			writeError(w, http.StatusConflict, "no_active_targets", "All deployment targets are paused or unavailable")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "automation_queue_failed", "could not queue automation task")
 		return
 	}
@@ -1492,6 +1526,57 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, dashboard)
 }
 
+func (s *Server) saveOperationsCost(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	if !requireAdmin(w, r) {
+		return
+	}
+	var c store.CostInput
+	if !decodeBody(w, r, &c) {
+		return
+	}
+	now := time.Now().In(time.FixedZone("CST", 8*3600))
+	last := now.AddDate(0, 0, -now.Day()).Format("2006-01")
+	invalid := func(n *int64, max int64) bool { return n != nil && (*n < 0 || *n > max) }
+	if c.Month != last || c.Revision < 0 || c.Revision > 2147483646 ||
+		invalid(c.Fixed, 1e11) || invalid(c.Variable, 1e11) || invalid(c.Minutes, 1e6) || invalid(c.Hourly, 1e8) {
+		writeError(w, 422, "invalid_monthly_cost", "Check the reporting month and amounts.")
+		return
+	}
+	saved, err := s.store.SaveOperationsCost(r.Context(), c)
+	if err != nil {
+		writeError(w, 503, "operations_unavailable", "Could not save costs.")
+		return
+	}
+	if !saved {
+		writeError(w, 409, "cost_changed", "Costs were updated. Refresh before saving.")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) adminOperations(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	if !requireAdmin(w, r) {
+		return
+	}
+	period := r.URL.Query().Get("period")
+	switch period {
+	case "", "7", "30", "90", "month":
+	default:
+		writeError(w, 400, "invalid_period", "Choose a supported reporting period.")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+	report, err := s.store.AdminOperations(ctx, period)
+	if err != nil {
+		writeError(w, 503, "operations_unavailable", "Could not load operations.")
+		return
+	}
+	writeJSON(w, 200, report)
+}
+
 func (s *Server) adminDashboard(w http.ResponseWriter, r *http.Request) {
 	if !requireAdmin(w, r) {
 		return
@@ -1525,6 +1610,24 @@ func (s *Server) adminObservability(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, response)
+}
+
+func (s *Server) workspace(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	page, err := strconv.Atoi(q.Get("page"))
+	filter := q.Get("filter")
+	if (q.Has("page") && (err != nil || page < 1)) || (filter != "" && filter != "all" && filter != "attention" && filter != "expiring") {
+		writeError(w, http.StatusBadRequest, "invalid_workspace_query", "invalid filter or page")
+		return
+	}
+	result, err := s.store.Workspace(personalScope(r), store.WorkspaceQuery{
+		Search: strings.TrimSpace(q.Get("q")), Filter: filter, Selected: q.Get("selected"), Page: page,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "certificates_unavailable", "could not load workspace")
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (s *Server) listCertificates(w http.ResponseWriter, r *http.Request) {
@@ -1725,6 +1828,14 @@ func (s *Server) createCertificate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	id, err := s.store.CreateCertificate(r.Context(), input)
+	if errors.Is(err, store.ErrCertificateNameExists) {
+		writeError(w, http.StatusConflict, "certificate_name_exists", "Choose a different certificate name")
+		return
+	}
+	if errors.Is(err, store.ErrRequestConflict) {
+		writeError(w, 409, "request_conflict", "This request has already been submitted with different settings")
+		return
+	}
 	if err != nil {
 		if errors.Is(err, store.ErrSiteUnavailable) {
 			writeError(w, http.StatusConflict, "site_unavailable", "Site is unavailable or its ALB listener already has a certificate binding")
@@ -1985,7 +2096,10 @@ func validateCertificate(input domain.CreateCertificateInput) error {
 		return store.ErrManualRenewal
 	}
 	seen := make(map[string]bool)
-	for _, target := range input.DeploymentTargetIDs {
+	if len(input.RequestID) > 128 {
+		return errors.New("request ID too long")
+	}
+	for _, target := range slices.Concat(input.DeploymentTargetIDs, input.ManualTargetIDs) {
 		if target == "" || seen[target] {
 			return store.ErrSiteUnavailable
 		}
@@ -2012,8 +2126,14 @@ func validateCertificate(input domain.CreateCertificateInput) error {
 	if input.RenewBeforeDays < 1 || input.RenewBeforeDays > 90 {
 		return errors.New("renew before days must be between 1 and 90")
 	}
+	names := make(map[string]bool)
 	for _, name := range input.Domains {
-		if strings.TrimSpace(name) == "" || strings.Count(name, "*") > 1 || (strings.Contains(name, "*") && !strings.HasPrefix(name, "*.")) {
+		normalized := strings.TrimSuffix(strings.ToLower(name), ".")
+		if names[normalized] {
+			return errors.New("duplicate domain")
+		}
+		names[normalized] = true
+		if !validSiteHostname(strings.TrimPrefix(normalized, "*.")) {
 			return errors.New("domains must be valid FQDNs or single-label wildcards")
 		}
 	}
@@ -2184,6 +2304,7 @@ func writeResourceDeleteError(w http.ResponseWriter, err error, resource string)
 func (s *Server) changeLifecycle(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Action    string `json:"action"`
+		Days      *int   `json:"renewBeforeDays"`
 		CurrentID string `json:"currentId"`
 		VersionID string `json:"versionId"`
 		TargetID  string `json:"targetId"`
@@ -2223,7 +2344,11 @@ func (s *Server) changeLifecycle(w http.ResponseWriter, r *http.Request) {
 			return nil
 		})
 	} else {
-		err = s.store.ChangeLifecycle(r.Context(), certID, input.Action, input.TargetID)
+		if input.Days != nil && (input.Action != "enable" || *input.Days < 1 || *input.Days > 90) {
+			writeError(w, 422, "invalid_certificate", "Renewal window must be 1 to 90 days")
+			return
+		}
+		err = s.store.ChangeLifecycleWithWindow(r.Context(), certID, input.Action, input.TargetID, input.Days)
 	}
 	switch {
 	case err == nil:
@@ -2259,4 +2384,49 @@ func validSiteHostname(host string) bool {
 		}
 	}
 	return true
+}
+
+func (s *Server) workspaceActivity(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	data, err := s.store.WorkspaceActivity(personalScope(r), q.Get("certificateId"), q.Get("targetId"), q.Get("jobId"))
+	if err != nil {
+		writeError(w, 500, "activity_unavailable", "Could not load workspace activity")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": data})
+}
+
+func (s *Server) workspaceMonitor(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	data, err := s.store.Monitoring(personalScope(r), q.Get("certificateId"), q.Get("incidentId"))
+	if err != nil {
+		writeError(w, 500, "monitor_unavailable", "Monitoring data unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, data)
+}
+
+func (s *Server) requestSiteCheck(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		TargetID string `json:"targetId"`
+		Mode     string `json:"mode"`
+	}
+	if !decodeBody(w, r, &input) {
+		return
+	}
+	switch input.Mode {
+	case "", "off", "direct", "independent", "unknown":
+	default:
+		writeError(w, 422, "site_unavailable", "Invalid public certificate mode")
+		return
+	}
+	err := s.store.RequestSiteCheck(r.Context(), chi.URLParam(r, "certificateID"), input.TargetID, input.Mode)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows), errors.Is(err, store.ErrSiteUnavailable):
+		writeError(w, 409, "site_check_unavailable", "Check the hostname, binding, status and current certificate")
+	case err != nil:
+		writeError(w, 500, "check_failed", "Unable to schedule verification")
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
