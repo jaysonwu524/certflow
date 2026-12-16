@@ -25,7 +25,7 @@ jobs:
         with:
           go-version-file: apps/control-plane/go.mod
           cache: false
-      - name: Upgrade v1.1.2 to v2.0.0-rc.1 and restore v1.1.2
+      - name: Upgrade v1.1.2 directly and via rc.1 to rc.2, then restore v1.1.2
         env:
           PILOT_WATCHDOG: '1'
           PILOT_AGENT: '1'

@@ -6,9 +6,7 @@
 
 ## 候选版范围与剩余工作 · 2026-12-16
 
-**集成分支**　[1Panel 只读检查与 ALB 判定](https://github.com/jaysonwu524/certflow/pull/13)和[运营来源统计](https://github.com/jaysonwu524/certflow/pull/14)已在本地合并验证。新构建需要迁移 046。以下 rc.1 镜像仍为 045，不包含这两批改动。
-
-**当前状态**　正式版为 v1.1.2，候选版为 v2.0.0-rc.1。候选镜像已通过隔离升级和备份回退。真实云服务、面板和通知接收端尚待非生产验收。尚未发布 v2.0.0 或升级生产服务器。
+**当前状态**　正式版为 v1.1.2，候选版为 v2.0.0-rc.2。[PR #15](https://github.com/jaysonwu524/certflow/pull/15) 已合并到 main，包含 1Panel 只读兼容性检查、ALB 默认证书判定和运营来源统计。rc.2 使用迁移 046。真实云服务、面板和通知接收端尚待非生产验收。
 
 | 工作 | 本版边界 | 下一步 |
 | --- | --- | --- |
@@ -85,6 +83,14 @@
   ```
 
 - [x] **已发布镜像的隔离升级与回退**　2026-12-16 在 GitHub Actions 的 Linux 隔离网络完成[演练](https://github.com/jaysonwu524/certflow/actions/runs/49731065490)，脚本已通过 [PR #11](https://github.com/jaysonwu524/certflow/pull/11) 合并至 [fe8320d](https://github.com/jaysonwu524/certflow/commit/fe8320dba9c448cb99818ce409ddf379290eeaa6)。[双架构镜像](https://github.com/jaysonwu524/certflow/actions/runs/49740723012)与[服务及重启](https://github.com/jaysonwu524/certflow/actions/runs/49740723066)共五项检查通过。v1.1.2 首次登录、改密并备份 027，升级至 v2.0.0-rc.1 的 045，重启控制面后复核工作台、运营权限、四条绑定和零意外任务。备份恢复至独立空库后，旧版登录与证书页通过。使用合成数据，真实云签发、面板换证和外部通知仍按上方试点项验收。
+- [x] **候选镜像 v2.0.0-rc.2**　[发布工作流](https://github.com/jaysonwu524/certflow/actions/runs/49758209329) 通过。两个镜像的 linux/amd64 和 linux/arm64 版本标签与提交 [acd4393](https://github.com/jaysonwu524/certflow/commit/acd439328eaa89cdc395ecdc51538532b83e02db) 均已从 GHCR 读回核对。两个 latest 仍指向 v1.1.2。内置和外接 PostgreSQL 的 Compose 配置均已按以下摘要解析。
+
+  ```dotenv
+  CERTFLOW_CONTROL_PLANE_IMAGE=ghcr.io/jaysonwu524/certflow-control-plane@sha256:db7e4254ae679b2868a2e84770d4e92686d1699798caff67b99eb6545fcf4ec1
+  CERTFLOW_CONSOLE_IMAGE=ghcr.io/jaysonwu524/certflow-console@sha256:d53004658b82f4e0b547a81d8beb28ef3188136b1ffadb92034c2b76d2d8cee1
+  ```
+
+- **rc.2 隔离演练**　[双架构工作流](https://github.com/jaysonwu524/certflow/actions/workflows/image-pilot.yml) 使用[隔离脚本](../../../deploy/pilot/run.sh)分别从 027 和 045 升至 046，再将两份备份各自恢复到新库。核对历史成本与复盘、旧绑定、权限、停机恢复及只读 Agent。
 - [ ] **正式发布与升级**　沿用 GitHub Actions 和 GHCR，核对标签、提交、双架构镜像及摘要。按[部署手册](../../operations/deployment.md)备份并升级试点服务器，镜像发布和生产升级分别记录。
 - [ ] **生产观察**　核对服务就绪、策略、订单数及站点证书，至少观察一次完整续期检查周期和两次巡检。记录实际部署证据、未验证项及回退条件。
 
