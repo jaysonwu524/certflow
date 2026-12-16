@@ -68,6 +68,9 @@ jobs:
           go-version-file: apps/control-plane/go.mod
           cache: true
 
+      - name: Prepare isolated Nginx, OpenResty and agent binaries
+        run: bash .github/scripts/prepare-tls-tests.sh
+
       - name: Go tests and vet
         env:
           CERTFLOW_TEST_DATABASE_URL: postgres://certflow:certflow@localhost:5432/certflow_test?sslmode=disable

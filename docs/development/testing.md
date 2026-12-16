@@ -58,7 +58,7 @@ export CERTFLOW_TEST_OPENRESTY=/absolute/path/to/openresty
 | 重复扫描与失败重试 | 连续扫描只生成一个续期任务。一个 ALB 监听器失败后，单独同步该监听器。其他站点不重复写入，手动站点不部署，暂停站点保持旧证书 |
 | 本机网站 | 模拟 1Panel 更新绑定，复核源站握手和未选中网站。测试进程将同一版本的临时材料通过标准输入交给独立 Nginx 工具，核实新指纹且仅重载一次 |
 
-未指定数据库时整项测试会跳过。未指定 OpenResty 时，面板源站复用 Nginx 可执行文件启动另一个独立实例，GitHub Actions 使用此方式。两个 Nginx 变量都未设置时，跳过独立 Nginx 步骤。没有可用源站程序时，面板的握手结果也使用模拟数据。测试未启用远程 Agent 写入。
+未指定数据库时整项测试会跳过。未指定 OpenResty 时，面板源站复用 Nginx 可执行文件启动另一个独立实例。GitHub Actions 通过[准备脚本](../../.github/scripts/prepare-tls-tests.sh)在临时目录安装独立 Nginx 和 OpenResty 1.27.1.2，分别执行握手与恢复检查。两个 Nginx 变量都未设置时，跳过独立 Nginx 步骤。没有可用源站程序时，面板的握手结果也使用模拟数据。测试未启用远程 Agent 写入。
 
 ## 外部集成验证
 

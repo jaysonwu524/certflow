@@ -9,6 +9,7 @@ on:
       - 'contracts/agent/**'
       - 'go.work'
       - '.github/workflows/control-plane-ci.yml'
+      - '.github/scripts/prepare-tls-tests.sh'
   pull_request:
     branches: [ main, develop ]
     paths:
@@ -17,6 +18,7 @@ on:
       - 'contracts/agent/**'
       - 'go.work'
       - '.github/workflows/control-plane-ci.yml'
+      - '.github/scripts/prepare-tls-tests.sh'
 
 jobs:
   image:
@@ -70,34 +72,22 @@ jobs:
       working-directory: ./apps/control-plane
       run: go vet ./...
 
-    - name: Extract Nginx for loopback TLS tests without starting a system service
-      run: |
-        cd "$RUNNER_TEMP"
-        sudo apt-get update -qq
-        apt-get download nginx
-        dpkg-deb -x nginx_*.deb nginx-test
-        "$RUNNER_TEMP/nginx-test/usr/sbin/nginx" -v
+    - name: Prepare isolated Nginx, OpenResty and agent binaries
+      run: bash .github/scripts/prepare-tls-tests.sh
 
     - name: Test and build TLS agent and local Nginx pilot
       working-directory: ./apps/agent
       env:
         GOWORK: 'off'
-        CERTFLOW_TEST_NGINX: ${{ runner.temp }}/nginx-test/usr/sbin/nginx
-        CERTFLOW_TEST_NGINX_CLI: ${{ runner.temp }}/certflow-nginx
       run: |
         go vet ./...
-        go build -o "$CERTFLOW_TEST_NGINX_CLI" ./cmd/certflow-nginx
         CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o "$RUNNER_TEMP/certflow-nginx-arm64" ./cmd/certflow-nginx
         go test -race -count=1 ./...
-        go build -o "$RUNNER_TEMP/certflow-agent" ./cmd/certflow-agent
         CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o "$RUNNER_TEMP/certflow-agent-arm64" ./cmd/certflow-agent
 
     - name: Run tests
       working-directory: ./apps/control-plane
       env:
-        CERTFLOW_TEST_NGINX: ${{ runner.temp }}/nginx-test/usr/sbin/nginx
-        CERTFLOW_TEST_NGINX_CLI: ${{ runner.temp }}/certflow-nginx
-        CERTFLOW_TEST_AGENT: ${{ runner.temp }}/certflow-agent
         CERTFLOW_TEST_DATABASE_URL: postgres://certflow:certflow@localhost:5432/certflow_test?sslmode=disable
         DATABASE_URL: postgres://certflow:certflow@localhost:5432/certflow_test?sslmode=disable
         CERTFLOW_ENCRYPTION_KEY: dGVzdC1lbmNyeXB0aW9uLWtleS0zMi1ieXRlcwo=
