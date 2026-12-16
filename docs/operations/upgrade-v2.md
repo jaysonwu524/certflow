@@ -22,6 +22,26 @@ CERTFLOW_TEST_PG_BACKUP=1 go test -v -count=1 ./internal/store -run '^TestUpgrad
 
 常规测试覆盖两次升级和兼容报告。开启上述开关后还会执行 pg_dump、pg_restore 和单事务导入。本地使用 18.4 客户端恢复至 16 时，仅从导出脚本中去除了 16 不支持的会话参数 `SET transaction_timeout = 0`。任何数据或建表错误均中止恢复。跨目标检查见[测试说明](../development/testing.md#跨目标续期回归)。
 
+## 用已发布镜像做隔离演练
+
+在仓库根目录用 Docker Compose 2.24.4 及以上版本、Bash、OpenSSL 和 jq 执行 `bash deploy/pilot/run.sh`。也可通过 [GitHub Actions](../../.github/workflows/image-pilot.yml) 执行同一脚本。脚本按 GHCR 摘要固定 v1.1.2 与 v2.0.0-rc.1，创建随机项目、私有网络和临时卷，使用合成账号、待签发证书和四种绑定。测试结束时清理该项目。无需生产配置。
+
+1. 在 v1.1.2 完成首次登录和改密，检查证书页，停写后导出 027 数据库。
+2. 启动候选版，核对 045 台账、工作台、普通用户和管理员权限、接管清单。重启控制面再查一次，确认没有意外任务。
+3. 将备份恢复到另一空库，用旧版重新登录并验证原绑定和台账。
+
+该演练不触发真实签发、云同步或群通知。加密材料校验由上面的存储层测试覆盖。
+
+使用 Go 1.26 和支持 `req -addext` 的 OpenSSL，可运行与双架构 CI 相同的完整演练。
+
+```bash
+PILOT_WATCHDOG=1 PILOT_AGENT=1 bash deploy/pilot/run.sh
+```
+
+`PILOT_WATCHDOG` 启用[控制面停机与告警恢复](./watchdog.md)。`PILOT_AGENT` 在候选库中加入一张独立、无绑定的合成证书。独立容器使用两张临时证书分别提供站点 TLS 和控制台 HTTPS 代理，非特权 Agent 通过真实控制台完成注册和轮换。仅关闭设备访问控制台的代理，等待 90 秒离线后重复提交同一核验，恢复连接并核对原任务与站点指纹。再用同一身份重启进程，核验新任务，最后检查停用撤销与待办取消。数据库最终应有两条核验成功、一条取消，部署任务仍为零。此流程覆盖 Linux 进程重启，跨主机网络和系统服务自启需单独验证。
+
+Linux 主机需要后台常驻时，参阅[只读 Agent 的 systemd 用户服务](../../deploy/systemd/README.md)。单独的用户服务测试覆盖无人登录时启动、异常退出恢复和停用，未重启整台主机。
+
 ## 发布和试点升级
 
 1. 按[发布链路](./deployment.md#发布链路)核对 main 提交、标签和 Actions 结果。记录控制面和控制台两个 GHCR 镜像的摘要，确认均含 linux/amd64 和 linux/arm64。记录旧镜像摘要与配置以便回退。

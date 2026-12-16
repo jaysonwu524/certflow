@@ -1,0 +1,15 @@
+# Merge with docker-compose.prod.yml only in the ephemeral pilot project.
+services:
+  postgres:
+    restart: "no"
+    image: ${PILOT_POSTGRES_IMAGE:-postgres:16-alpine}
+  control-plane:
+    restart: "no"
+  console:
+    restart: "no"
+    ports: !reset []
+    environment:
+      NEXT_TELEMETRY_DISABLED: "1"
+networks:
+  default:
+    internal: true
