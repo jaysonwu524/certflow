@@ -80,6 +80,7 @@ func main() {
 	go apiServer.RunTakeovers(ctx, logger)
 	go apiServer.RunEdges(ctx, logger)
 	go apiServer.RunPanelDeliveries(ctx, logger)
+	go database.RunOperations(ctx, logger)
 	go apiServer.Metrics().Monitor(ctx, database, logger)
 	go apiServer.RunRealtime(ctx, logger)
 

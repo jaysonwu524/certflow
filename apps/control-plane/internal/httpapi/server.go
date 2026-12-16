@@ -131,6 +131,7 @@ func (s *Server) Router() http.Handler {
 		api.Post("/profile/sessions/revoke-others", s.revokeOtherProfileSessions)
 		api.Get("/dashboard", s.dashboard)
 		api.Get("/admin/dashboard", s.adminDashboard)
+		api.Get("/admin/operations", s.adminOperations)
 		api.Get("/admin/observability", s.adminObservability)
 		api.Get("/cloud-credentials", s.listCloudCredentials)
 		api.Post("/cloud-credentials", s.createCloudCredential)
@@ -1520,6 +1521,28 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, dashboard)
+}
+
+func (s *Server) adminOperations(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	if !requireAdmin(w, r) {
+		return
+	}
+	period := r.URL.Query().Get("period")
+	switch period {
+	case "", "7", "30", "90", "month":
+	default:
+		writeError(w, 400, "invalid_period", "Choose a supported reporting period.")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+	report, err := s.store.AdminOperations(ctx, period)
+	if err != nil {
+		writeError(w, 503, "operations_unavailable", "Could not load operations.")
+		return
+	}
+	writeJSON(w, 200, report)
 }
 
 func (s *Server) adminDashboard(w http.ResponseWriter, r *http.Request) {

@@ -1,0 +1,314 @@
+"use client";
+
+import { Alert, Button, Card, Chip, EmptyState, ListBox, Spinner, Table } from "@heroui/react";
+import { useQuery } from "@tanstack/react-query";
+import { useRouter, useSearchParams } from "next/navigation";
+import dynamic from "next/dynamic";
+import { ArrowUpRight, RefreshCw } from "lucide-react";
+import Link from "@/components/ui/app-link";
+import { Expandable } from "@/components/ui/expandable";
+import { SelectField } from "@/components/ui/select-field";
+import { useLocale } from "@/components/providers/locale-provider";
+import { apiRequest } from "@/lib/api-client";
+import { formatDateTime } from "@/lib/presentation";
+
+const Trend = dynamic(
+  () => import("@/components/charts/admin-dashboard-charts").then((m) => m.ManagedTrend),
+  { ssr: false, loading: () => <Spinner /> },
+);
+type Report = {
+  asOf: string;
+  start: string;
+  end: string;
+  firstDay: string | null;
+  enabled: number;
+  loggedIn: number;
+  excluded: number;
+  managed: number;
+  renewalOnly: number;
+  sites: number;
+  unmapped: number;
+  targets: number;
+  urgent: number;
+  atRisk: number;
+  incidents: number;
+  registered: number;
+  renewed: number;
+  owners: number;
+  due: number;
+  onTime: number;
+  products: { product: string; targets: number; aligned: number }[];
+  days: { day: string; managed: number | null; sites: number | null; targets: number | null }[];
+};
+
+export function BusinessOverview() {
+  const zh = useLocale().locale === "zh-CN";
+  const params = useSearchParams();
+  const router = useRouter();
+  const period = params.get("period") ?? "30";
+  const { data, isFetching, isError, refetch } = useQuery({
+    queryKey: ["admin-operations", period],
+    gcTime: 0,
+    retry: false,
+    refetchInterval: 60000,
+    queryFn: ({ signal }) =>
+      apiRequest<Report>("/api/admin/operations?period=" + encodeURIComponent(period), {
+        signal,
+        cache: "no-store",
+      }),
+  });
+  return (
+    <div className="flow-stack health tabular-nums">
+      <div className="flow-heading">
+        <div>
+          <h2>{zh ? "运营概览" : "Service adoption"}</h2>
+          <small>{zh ? "当前实例 · 按北京时间统计" : "This instance · UTC+8 reporting days"}</small>
+        </div>
+        <div className="flex items-center gap-2">
+          <SelectField
+            aria-label={zh ? "统计周期" : "Reporting period"}
+            value={period}
+            onChange={(value) =>
+              router.replace("/dashboard?view=operations&period=" + value, { scroll: false })
+            }
+          >
+            {["7", "30", "90", "month"].map((v) => {
+              const label =
+                v === "month"
+                  ? zh
+                    ? "上个自然月"
+                    : "Last month"
+                  : zh
+                    ? "近 " + v + " 天"
+                    : "Last " + v + " days";
+              return (
+                <ListBox.Item key={v} id={v} textValue={label}>
+                  {label}
+                  <ListBox.ItemIndicator />
+                </ListBox.Item>
+              );
+            })}
+          </SelectField>
+          <Button
+            variant="secondary"
+            isIconOnly
+            aria-label={zh ? "刷新运营数据" : "Refresh report"}
+            isDisabled={isFetching}
+            onPress={() => void refetch()}
+          >
+            <RefreshCw size={16} />
+          </Button>
+        </div>
+      </div>
+      {isError ? (
+        <Alert status="danger">
+          <Alert.Content>
+            {zh
+              ? "无法读取运营数据，请检查管理员权限并刷新。"
+              : "Unable to load data. Check administrator access and refresh."}
+          </Alert.Content>
+        </Alert>
+      ) : data ? (
+        <Summary report={data} />
+      ) : (
+        <Spinner />
+      )}
+    </div>
+  );
+}
+
+function Summary({ report: r }: { report: Report }) {
+  const { locale } = useLocale();
+  const zh = locale === "zh-CN";
+  const days = r.days.slice(1);
+  const covered = days.filter((d) => d.managed !== null).length;
+  const first = r.days[0].managed;
+  const last = days.at(-1)?.managed;
+  const delta = first != null && last != null ? last - first : null;
+  const count = (value: number) => value.toLocaleString(locale);
+  const plural = (n: number, noun: string) => count(n) + " " + noun + (n === 1 ? "" : "s");
+  const aligned = r.products.reduce((n, p) => n + p.aligned, 0);
+  const percent = (a: number, b: number) =>
+    b ? (a / b).toLocaleString(locale, { style: "percent", maximumFractionDigits: 1 }) : "—";
+  const metrics = [
+    [
+      zh ? "托管账号" : "Managed accounts",
+      r.managed,
+      zh ? "仅自动续期 " + r.renewalOnly + " 个账号" : r.renewalOnly + " renewal only",
+    ],
+    [
+      zh ? "托管网站" : "Managed sites",
+      r.sites,
+      zh ? r.unmapped + " 个目标待映射" : plural(r.unmapped, "target") + " unmapped",
+    ],
+    [
+      zh ? "自动部署目标" : "Automatic targets",
+      r.targets,
+      zh ? aligned + " 个已同步当前版本" : aligned + " on the current version",
+    ],
+    [
+      zh ? "启用账号" : "Enabled accounts",
+      r.enabled,
+      zh ? "近 30 天登录 " + r.loggedIn + " 个" : r.loggedIn + " signed in within 30 days",
+    ],
+  ] as const;
+  return (
+    <>
+      <Card className="flow-panel flow-stack">
+        <div className="flow-heading">
+          <h2>{zh ? "当前托管规模" : "Current adoption"}</h2>
+          <small>
+            {formatDateTime(r.asOf, locale)} ·{" "}
+            {zh
+              ? "已排除 " + r.excluded + " 个内部账号"
+              : plural(r.excluded, "internal account") + " excluded"}
+          </small>
+        </div>
+        <div className="health-stats">
+          {metrics.map(([title, value, caption]) => (
+            <div key={title} className="grid content-start gap-2">
+              <small>{title}</small>
+              <strong>{count(value)}</strong>
+              <small>{caption}</small>
+            </div>
+          ))}
+        </div>
+      </Card>
+      <div className="flow-heading">
+        <Chip color={r.urgent + r.incidents ? "warning" : "success"} variant="soft">
+          {zh ? "当前风险" : "Current risks"}
+        </Chip>
+        <div className="flex-1 min-w-40 text-sm">
+          {zh ? (
+            <>
+              7 天内到期且续期受阻 <b>{r.urgent}</b> 张，涉及 <b>{r.atRisk}</b> 个账号 · ALB 部署异常{" "}
+              <b>{r.incidents}</b> 项
+            </>
+          ) : (
+            <>
+              {plural(r.urgent, "certificate")} at risk within 7 days across {plural(r.atRisk, "account")} ·{" "}
+              {plural(r.incidents, "ALB deployment incident")}
+            </>
+          )}
+        </div>
+        <Link href="/workspace/activity">
+          {zh ? "查看活动记录" : "View activity"} <ArrowUpRight size={16} />
+        </Link>
+      </div>
+      <div className="health-grid">
+        <Card className="flow-panel flow-stack content-start">
+          <div className="flow-heading">
+            <h2>{zh ? "托管账号趋势" : "Managed account trend"}</h2>
+            <Chip size="sm" color={covered === days.length ? "success" : "default"}>
+              {zh ? "覆盖 " : "Coverage "}
+              {covered}/{days.length}
+              {zh ? " 天" : " days"}
+            </Chip>
+          </div>
+          <small>
+            {r.start} — {r.end} · {zh ? "净增" : "Net change"}{" "}
+            {delta == null ? "—" : (delta > 0 ? "+" : "") + delta}
+          </small>
+          {covered ? (
+            <>
+              <Trend
+                dates={days.map((d) => d.day)}
+                values={days.map((d) => d.managed)}
+                label={zh ? "托管账号" : "Managed accounts"}
+              />
+              <Expandable title={zh ? "每日数据" : "Daily data"}>
+                <Table variant="secondary">
+                  <Table.ScrollContainer className="max-h-64">
+                    <Table.Content aria-label={zh ? "每日数据" : "Daily data"}>
+                      <Table.Header>
+                        <Table.Column isRowHeader>{zh ? "日期" : "Date"}</Table.Column>
+                        <Table.Column>{zh ? "账号" : "Accounts"}</Table.Column>
+                        <Table.Column>{zh ? "网站" : "Sites"}</Table.Column>
+                        <Table.Column>{zh ? "目标" : "Targets"}</Table.Column>
+                      </Table.Header>
+                      <Table.Body>
+                        {days.map((d) => (
+                          <Table.Row key={d.day}>
+                            <Table.Cell>{d.day.slice(5)}</Table.Cell>
+                            <Table.Cell>{d.managed ?? "—"}</Table.Cell>
+                            <Table.Cell>{d.sites ?? "—"}</Table.Cell>
+                            <Table.Cell>{d.targets ?? "—"}</Table.Cell>
+                          </Table.Row>
+                        ))}
+                      </Table.Body>
+                    </Table.Content>
+                  </Table.ScrollContainer>
+                </Table>
+              </Expandable>
+            </>
+          ) : (
+            <EmptyState className="py-8">
+              <p className="text-sm">
+                {zh ? "所选周期还没有日末快照。" : "No day-end samples in this period."}
+              </p>
+            </EmptyState>
+          )}
+          <small>
+            {r.firstDay ? (zh ? "最早快照 " : "First sample ") + r.firstDay + " · " : ""}
+            {zh
+              ? "缺失日期留空。净增需要期初与期末快照。"
+              : "Gaps are missing samples. Net change requires both endpoints."}
+          </small>
+        </Card>
+        <Card className="flow-panel content-start">
+          <h2>{zh ? "注册与续期" : "Registrations and renewals"}</h2>
+          <small>
+            {r.start} — {r.end}
+          </small>
+          {[
+            [zh ? "新增启用账号" : "New enabled accounts", r.registered],
+            [zh ? "完成自动续期的账号" : "Accounts with automatic renewals", r.owners],
+            [zh ? "自动签出的新版本" : "Auto-renewed versions", r.renewed],
+            [
+              zh ? "已观测轮次按期完成" : "On time among observed cycles",
+              r.due ? r.onTime + " / " + r.due : "—",
+            ],
+          ].map(([k, v]) => (
+            <div key={k} className="flow-row">
+              <div>{k}</div>
+              <strong>{v}</strong>
+            </div>
+          ))}
+          <small>
+            {zh
+              ? "按期完成仅统计已观测到续期窗口、原证书在所选周期到期的轮次。没有样本时显示横线。"
+              : "On-time counts cover observed renewal windows with original expiry during this period. A dash means no sample."}
+          </small>
+        </Card>
+      </div>
+      <Card className="flow-panel">
+        <div className="flow-heading">
+          <h2>{zh ? "各产品同步情况" : "Delivery by product"}</h2>
+          <small>
+            {zh ? "当前版本同步占比" : "Current version coverage"} · {percent(aligned, r.targets)}
+          </small>
+        </div>
+        {r.products.length ? (
+          r.products.map((p) => (
+            <div key={p.product} className="flow-row">
+              <div>{p.product === "1panel" ? "1Panel" : p.product.toUpperCase()}</div>
+              <small>
+                {p.aligned} / {p.targets}
+              </small>
+              <strong className="min-w-20 text-right">{percent(p.aligned, p.targets)}</strong>
+            </div>
+          ))
+        ) : (
+          <small>{zh ? "暂无自动部署目标" : "No automatic targets yet"}</small>
+        )}
+        <Expandable title={zh ? "统计口径" : "How to read this report"}>
+          <small>
+            {zh
+              ? "仅统计当前启用的普通账号，排除已标记的内部账号。托管要求有效证书、自动续期和至少一个跟随部署目标。网站按账号和具体域名去重。同步依据平台记录，公网生效情况请查网站验证。"
+              : "Live counts cover enabled users excluding marked internal accounts. Management requires a valid certificate, automatic renewal and an automatic target. Sites are unique per account and hostname. Check public TLS separately."}
+          </small>
+        </Expandable>
+      </Card>
+    </>
+  );
+}

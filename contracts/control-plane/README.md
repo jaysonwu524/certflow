@@ -4,6 +4,17 @@
 
 控制台用户 API 通过 Next.js BFF 代理到 `/api/v1`。独立的 [Agent v1](../agent/v1/README.md) 设备接口使用原始签名字节，不透传用户 Cookie。控制面内部数据库模型不得作为跨应用契约。
 
+### GET /api/v1/admin/operations
+
+管理员只读运营汇总。Console 从 `/api/admin/operations` 代理。响应禁止缓存。普通用户返回 403，不支持的周期返回 400。仅返回本实例的计数和时间，不包含账号、站点或证书标识。
+
+- `period` 支持 `7`、`30`（默认）、`90` 和 `month`（上个自然月）。按北京时间取已结束的自然日，`start` 与 `end` 含首尾。
+- `asOf` 是实时统计时点。`enabled` 只含启用的普通账号，排除管理员和列入 `operations_exclusions` 的内部账号。`excluded` 为已排除的启用账号数。`loggedIn` 统计近 30 天登录的账号。
+- `managed` 要求有效证书启用自动续期且存在跟随目标。仅续期计入 `renewalOnly`。`sites` 按所有者与具体域名去重，通配符与缺失域名计入 `unmapped`。`targets` 按自动绑定计数。`products[].aligned` 为该产品下已记录同步到当前版本的目标数，不代表公网验证或 24 小时交付成功率。
+- `urgent` 为 7 天内到期且未启用自动续期、版本无效或有未恢复续期事件的证书数。`atRisk` 为涉及的账号数，`incidents` 为未恢复的 ALB 部署事件数。
+- 周期内的 `registered` 为新注册且当前仍启用的普通账号数。`renewed`、`owners` 分别统计调度任务成功签出的有效新版本数和涉及的账号数，含自动重试。`due` 是原到期日在周期内的已观测续期轮次，按原版本去重。`onTime` 要求在观测后、原到期时间内签出新版本。分母为零时不计算成功率。
+- `days` 从周期开始前一天（净增基准）到期末，每日包含 `day`、`managed`、`sites`、`targets`。每 10 分钟采集，当日最后一次采集需在 23:45 或之后。缺样记为 null，已采集且无托管记录为 0。`firstDay` 为最早可用的已结束日期，无数据时为 null。日快照保留采集时口径，后续账号停用不追溯改写。采集前或停机期间的应续期轮次可能缺失。
+
 ### Linux Agent
 
 `GET /api/v1/agents` 仅返回当前用户的 `agents` 和可选 `certificates`。每个设备含状态、最近心跳、观测指纹和最近一次 `check`（可为空）。`check.current` 标记该目标版本是否仍有效。列表不会返回注册码或密钥。

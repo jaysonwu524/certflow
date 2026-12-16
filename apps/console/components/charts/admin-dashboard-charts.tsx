@@ -78,6 +78,53 @@ function Chart({ label, option, ready }: { label: string; option: EChartsOption;
   return <div ref={ref} className="dashboard-chart-canvas" role="img" aria-label={label} />;
 }
 
+export function ManagedTrend({
+  dates,
+  values,
+  label,
+}: {
+  dates: string[];
+  values: (number | null)[];
+  label: string;
+}) {
+  const palette = useSyncExternalStore(subscribe, readPalette, () => serverPalette);
+  const option = useMemo<EChartsOption>(
+    () => ({
+      animation: false,
+      color: [palette.accent],
+      grid: { left: 38, right: 22, top: 18, bottom: 32 },
+      tooltip: { trigger: "axis", renderMode: "richText", confine: true },
+      xAxis: {
+        type: "category",
+        data: dates,
+        boundaryGap: false,
+        axisLabel: { color: palette.muted, hideOverlap: true, formatter: (v: string) => v.slice(5) },
+        axisLine: { lineStyle: { color: palette.border } },
+      },
+      yAxis: {
+        type: "value",
+        minInterval: 1,
+        axisLabel: { color: palette.muted },
+        splitLine: { lineStyle: { color: palette.border } },
+      },
+      series: [
+        {
+          type: "line",
+          name: label,
+          data: values,
+          connectNulls: false,
+          symbol: "circle",
+          symbolSize: 6,
+          showAllSymbol: true,
+          areaStyle: { opacity: 0.09 },
+        },
+      ],
+    }),
+    [palette, dates, values, label],
+  );
+  return <Chart label={label} option={option} ready={palette !== serverPalette} />;
+}
+
 export function AdminDashboardCharts({ dashboard }: { dashboard: AdminDashboard }) {
   const { t } = useLocale();
   const expiryBucketLabel = useCallback(

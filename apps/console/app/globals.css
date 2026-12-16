@@ -2652,6 +2652,7 @@ a {
   flex-wrap: nowrap;
 }
 .dashboard-view-tabs .tabs__tab {
+  width: auto;
   flex: 0 0 auto;
   min-width: 104px;
   white-space: nowrap;
@@ -3051,7 +3052,8 @@ a {
     width: max-content;
   }
   .dashboard-view-tabs .tabs__tab {
-    min-width: 96px;
+    min-width: 0;
+    padding-inline: 10px;
   }
   .admin-metric-grid,
   .admin-dashboard-chart-grid,
