@@ -9,6 +9,11 @@
 - [架构概览](./architecture/overview.md)：边界、领域模型、任务模型、安全原则和 API 契约。
 - [证书生命周期与自动化](./product/certificate-lifecycle.md)：SAN 与通配符、DNS 验证、续期、SSL 上传和 ALB 更新。
 
+## CertFlow 2.0 候选版
+
+- [产品设计与交互原型](./product/v2/README.md) · [工程设计](./product/v2/engineering.md) · [管理员运营与付费评估](./product/v2/operations.md)
+- [版本范围与验收进度](./product/v2/delivery.md#remaining) · [非生产试点记录表](./product/v2/pilot.md) · [升级与回退](./operations/upgrade-v2.md)
+
 ## 开发
 
 - [测试与本地开发](./development/testing.md)：开发启动、质量检查与外部集成验证。
