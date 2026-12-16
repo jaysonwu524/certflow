@@ -23,6 +23,7 @@ import (
 )
 
 type panelMock struct {
+	onVersion  func()
 	remoteStep string
 	step       string
 	reads      int
@@ -45,6 +46,11 @@ func (m *panelMock) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	var data string
 	switch r.Method + " " + r.URL.Path {
+	case "POST /api/v2/core/settings/search/base":
+		if m.onVersion != nil {
+			m.onVersion()
+		}
+		data = `{"systemVersion":"v2.6.1"}`
 	case "POST /api/v2/websites/search":
 		data = `{"total":2,"items":[{"id":11,"primaryDomain":"app.example.org","protocol":"HTTPS","status":"Running"},{"id":12,"primaryDomain":"docs.example.org","protocol":"HTTPS","status":"Running"}]}`
 	case "POST /api/v2/websites/ssl/search":
@@ -219,7 +225,16 @@ func TestPanelFlow(t *testing.T) {
 		t.Fatal("concurrent update")
 	}
 	call(user, path, `{"action":"remove","revision":6}`, 409)
-	call(user, path, `{"action":"remove","revision":7}`, 204)
+	const preflight = `{"action":"preflight","revision":7,"siteId":11}`
+	// Without a public leaf, version alone never proves compatibility.
+	if !strings.Contains(call(user, path, preflight, 200), `"issue":"source"`) {
+		t.Fatal("expected incomplete source")
+	}
+	// A connection removed while reading settings invalidates the response.
+	mock.onVersion = func() {
+		call(user, path, `{"action":"remove","revision":7}`, 204)
+	}
+	call(user, path, preflight, 409)
 	if ok, err := db.SavePanel(scope, latest, nil); err != nil || ok {
 		t.Fatal("late refresh restored deleted panel")
 	}
